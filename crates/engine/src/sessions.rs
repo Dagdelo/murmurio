@@ -1,9 +1,10 @@
 //! Which processes own audio sessions, reduced to process-tree roots so loopback never captures a tree twice.
 use std::collections::{HashMap, HashSet};
-use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::{CloseHandle, FILETIME};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
+use windows::Win32::System::Threading::*;
 use windows::core::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,8 +41,16 @@ pub fn session_pids() -> Result<HashSet<u32>> {
     Ok(pids)
 }
 
-/// pid -> (parent pid, exe name) for every running process.
-pub fn process_table() -> Result<HashMap<u32, (u32, String)>> {
+/// One running process. `created` is its start time (FILETIME ticks), or None when Windows won't tell us.
+#[derive(Debug, Clone)]
+pub struct Proc {
+    pub parent: u32,
+    pub exe: String,
+    pub created: Option<u64>,
+}
+
+/// Every running process by pid.
+pub fn process_table() -> Result<HashMap<u32, Proc>> {
     let mut table = HashMap::new();
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)?;
@@ -49,7 +58,12 @@ pub fn process_table() -> Result<HashMap<u32, (u32, String)>> {
         let mut ok = Process32FirstW(snap, &mut e).is_ok();
         while ok {
             let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            table.insert(e.th32ProcessID, (e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..len])));
+            let proc = Proc {
+                parent: e.th32ParentProcessID,
+                exe: String::from_utf16_lossy(&e.szExeFile[..len]),
+                created: created_at(e.th32ProcessID),
+            };
+            table.insert(e.th32ProcessID, proc);
             ok = Process32NextW(snap, &mut e).is_ok();
         }
         let _ = CloseHandle(snap);
@@ -57,30 +71,50 @@ pub fn process_table() -> Result<HashMap<u32, (u32, String)>> {
     Ok(table)
 }
 
+fn created_at(pid: u32) -> Option<u64> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut c, mut x, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        let ok = GetProcessTimes(h, &mut c, &mut x, &mut k, &mut u).is_ok();
+        let _ = CloseHandle(h);
+        ok.then(|| ((c.dwHighDateTime as u64) << 32) | c.dwLowDateTime as u64)
+    }
+}
+
+/// The real parent of `pid`, or None. Windows keeps a dead parent's pid in the child's entry, and pids get reused, so
+/// the edge only counts when the parent provably started before the child. Unknown start times drop the edge: that
+/// risks capturing a tree twice, never losing it.
+fn parent_of(pid: u32, table: &HashMap<u32, Proc>) -> Option<u32> {
+    let child = table.get(&pid)?;
+    let parent = table.get(&child.parent)?;
+    match (parent.created, child.created) {
+        // Strictly earlier: start times are coarse, and a tie must not hide a tree.
+        (Some(p), Some(c)) if child.parent != pid && p < c => Some(child.parent),
+        _ => None,
+    }
+}
+
 /// Keep only session pids with no session-owning ancestor: loopback with INCLUDE_TARGET_PROCESS_TREE on the
 /// ancestor already captures them.
-pub fn tree_roots(pids: &HashSet<u32>, table: &HashMap<u32, (u32, String)>) -> Vec<App> {
+pub fn tree_roots(pids: &HashSet<u32>, table: &HashMap<u32, Proc>) -> Vec<App> {
     let mut roots: Vec<App> = pids
         .iter()
         .filter(|&&pid| !has_ancestor_in(pid, pids, table))
-        .map(|&pid| App { pid, exe: table.get(&pid).map(|(_, e)| e.clone()).unwrap_or_else(|| "?".into()) })
+        .map(|&pid| App { pid, exe: table.get(&pid).map(|p| p.exe.clone()).unwrap_or_else(|| "?".into()) })
         .collect();
     roots.sort_by_key(|a| a.pid);
     roots
 }
 
-fn has_ancestor_in(pid: u32, set: &HashSet<u32>, table: &HashMap<u32, (u32, String)>) -> bool {
+fn has_ancestor_in(pid: u32, set: &HashSet<u32>, table: &HashMap<u32, Proc>) -> bool {
     let mut cur = pid;
-    // Parent pids can be reused by unrelated processes and form cycles; bound the walk.
+    // Start times strictly order real edges, so this walk can't cycle; the bound is only a backstop.
     for _ in 0..64 {
-        let Some(&(parent, _)) = table.get(&cur) else { return false };
-        if parent == 0 || parent == cur || parent == pid {
-            return false;
+        match parent_of(cur, table) {
+            Some(parent) if set.contains(&parent) => return true,
+            Some(parent) => cur = parent,
+            None => return false,
         }
-        if set.contains(&parent) {
-            return true;
-        }
-        cur = parent;
     }
     false
 }
@@ -94,26 +128,45 @@ pub fn init_com() -> Result<()> {
 mod tests {
     use super::*;
 
+    fn p(parent: u32, exe: &str, created: Option<u64>) -> Proc {
+        Proc { parent, exe: exe.into(), created }
+    }
+
     #[test]
     fn child_of_a_session_owner_is_not_a_root() {
         // 10 explorer -> 20 chrome (browser) -> 30 chrome (audio service); 40 discord, parent 10.
-        let table: HashMap<u32, (u32, String)> = [
-            (10, (1, "explorer.exe".into())),
-            (20, (10, "chrome.exe".into())),
-            (30, (20, "chrome.exe".into())),
-            (40, (10, "Discord.exe".into())),
+        let table: HashMap<u32, Proc> = [
+            (10, p(1, "explorer.exe", Some(1))),
+            (20, p(10, "chrome.exe", Some(2))),
+            (30, p(20, "chrome.exe", Some(3))),
+            (40, p(10, "Discord.exe", Some(4))),
         ]
         .into();
-        let pids: HashSet<u32> = [20, 30, 40].into();
-        let roots = tree_roots(&pids, &table);
+        let roots = tree_roots(&[20, 30, 40].into(), &table);
         assert_eq!(roots.iter().map(|a| a.pid).collect::<Vec<_>>(), vec![20, 40]);
         assert_eq!(roots[0].exe, "chrome.exe");
     }
 
     #[test]
-    fn parent_cycle_terminates() {
-        let table: HashMap<u32, (u32, String)> = [(5, (6, "a".into())), (6, (5, "b".into()))].into();
-        let pids: HashSet<u32> = [5].into();
-        assert_eq!(tree_roots(&pids, &table).len(), 1);
+    fn a_cycle_from_reused_pids_keeps_both() {
+        // 5 says its parent is 6 and 6 says its parent is 5: one edge is a reused pid. Neither may hide the other.
+        let table: HashMap<u32, Proc> = [(5, p(6, "a", Some(10))), (6, p(5, "b", Some(10)))].into();
+        assert_eq!(tree_roots(&[5, 6].into(), &table).len(), 2, "a tie proves nothing, so neither hides the other");
+        let table: HashMap<u32, Proc> = [(5, p(6, "a", Some(10))), (6, p(5, "b", Some(20)))].into();
+        // Only 6 -> 5 is a real edge (5 started first), so 5 is the root and covers 6.
+        assert_eq!(tree_roots(&[5, 6].into(), &table).iter().map(|a| a.pid).collect::<Vec<_>>(), vec![5]);
+    }
+
+    #[test]
+    fn a_recycled_parent_pid_doesnt_hide_an_unrelated_app() {
+        // 50's parent died; pid 60 was reused by a newer session owner. 50 must stay a root.
+        let table: HashMap<u32, Proc> = [(50, p(60, "Zoom.exe", Some(5))), (60, p(1, "Spotify.exe", Some(9)))].into();
+        assert_eq!(tree_roots(&[50, 60].into(), &table).len(), 2);
+    }
+
+    #[test]
+    fn unknown_start_times_keep_both() {
+        let table: HashMap<u32, Proc> = [(7, p(8, "a", None)), (8, p(1, "b", Some(1)))].into();
+        assert_eq!(tree_roots(&[7, 8].into(), &table).len(), 2);
     }
 }
