@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/engine"]
+# Throwaway probes build on their own.
+exclude = ["spikes"]
 
 [workspace.package]
 edition = "2024"
