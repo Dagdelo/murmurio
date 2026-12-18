@@ -8,3 +8,8 @@ data/
 *.bin
 .env
 .env.*
+*.opus
+*.db
+*.db-wal
+*.db-shm
+target/
