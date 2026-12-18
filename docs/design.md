@@ -51,12 +51,19 @@ the alternative on NVIDIA only.
 
 `murmurio-engine capture-test` (step 1, committed) captures the mic and every audio-session owner at once and prints
 per-stream stats. Measured over 10 s: the mic and 7 app streams (Chrome, Slack, Steam, VS Code, Windows Terminal, two
-WSL `msrdc`) ran concurrently at 16 kHz mono with no gaps; Chrome's real audio came through.
+WSL `msrdc`) ran concurrently at 16 kHz mono. Coverage was 99.8 to 100% of wall-clock time; the longest wait between
+packets was 24 ms; there were no timestamp gaps, timestamp errors or timeouts. Chrome's real audio came through.
+
+**Built so far:** one-shot discovery at start, mic plus every session's tree root, and the stats. **Planned (step 3):**
+new sessions while running, device changes, and Chrome audio-service restarts.
 
 - **Mic:** WASAPI shared capture of the default input, 16 kHz mono float via `AUTOCONVERTPCM` (the `wasapi` crate,
   MIT, wraps it).
 - **Per app:** process loopback with `INCLUDE_TARGET_PROCESS_TREE` on every process that owns an audio session. A
-  session owner whose ancestor also owns one is skipped, because the ancestor's tree already includes it (tested).
+  session owner whose ancestor also owns one is skipped, because the ancestor's tree already includes it. A parent
+  counts only if it started strictly before the child (process start times), so a recycled pid can't hide an
+  unrelated app; when unsure, both are captured (tested). Limits: tree capture mixes descendants, so a denied child
+  inside an allowed parent can't be removed; and a session shared across processes reports the pid that created it.
 - **No clipped onsets.** Loopback keeps delivering silent packets while an app is quiet (measured: 1,000 packets in
   10 s per idle app), so streams stay open for as long as the app's session exists instead of opening when sound
   starts. VAD decides what gets decoded; an open idle stream costs almost nothing.
@@ -147,7 +154,9 @@ WSL `msrdc`) ran concurrently at 16 kHz mono with no gaps; Chrome's real audio c
 
 - Reads `runs\*\*.jsonl` by polling (Windows writes raise no inotify events in WSL); skips non-directories; a run with
   no line for 10 minutes and no `run.end` is marked abandoned.
-- Stores each line raw with its envelope in typed columns; reads other fields when needed and tolerates unknown types.
+- Stores each **content-free** line (`events-*`, `samples-*`) raw with its envelope in typed columns; reads other
+  fields when needed and tolerates unknown types. Private `transcript-*` lines never go into `line`: they only
+  update `utterance` rows, so text exists in exactly one table.
   Tested on copies of the lab's 51 real content-free runs and on a fake engine.
 - One SQLite transaction per batch holds the rows and the new file offsets. A trailing line with no newline isn't read.
   `(run, file, seq)` is unique.
@@ -177,7 +186,9 @@ WSL `msrdc`) ran concurrently at 16 kHz mono with no gaps; Chrome's real audio c
 | `utterance_fts` | FTS5 over text, `remove_diacritics 2` | **private** |
 | `rollup_1m` | minute, metric, dimensions (instance, lang, role, source), count, sum, min, max, fixed log histogram | free |
 | `audio_job`, `file_delete` | file work, done after commit | free |
-| `object` | every off-load object: local path, remote key, MD5, size, state, verified at, ts, source, app (so remote deletes by range or source still work after local rows are gone) | free |
+| `object` | every off-load object: local path, remote key, MD5, size, state, verified at | free |
+| `deletion_index` | utterance key, ts, source, app, tab title, remote keys; kept while any R2 copy exists, so deletes by range, source, app or tab title still reach R2 after local eviction | **private** |
+| `line_batch` | batch id, remote key, state; each `line` row carries its batch id, set in the transaction that creates the batch, so eviction deletes exactly the rows a verified batch holds | free |
 | `remote_delete` | remote key, state | free |
 | `tombstone` | utterance key or run, deleted at | free |
 | `event` | failovers, preset changes, errors (small, kept 365 days for the chart markers) | free |
@@ -220,7 +231,8 @@ Two kinds of storage behave differently:
   - `utt/YYYY/MM/DD/<key>.r<rev>.json`, uploaded 60 s after the final or once Q's revision lands, whichever comes
     first. Early `L` finals don't churn R2.
   - `audio/YYYY/MM/DD/<key>.opus`.
-  - `lines/YYYY/MM/DD/HH-<part>.jsonl.gz`.
+  - `lines/YYYY/MM/DD/HH-<part>.jsonl.gz`: content-free lines only, one `line_batch` each. A batch's membership is
+    fixed when it's created, and its rows are evicted only once that exact object is verified.
   - `rollup/YYYY/MM/DD/<part>.jsonl.gz`, holding histogram deltas. A late update is a new part, and parts merge on
     restore.
 - **Superseded revisions:** a new revision is a new object, and the old one is deleted only after the new one is
