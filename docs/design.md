@@ -98,7 +98,8 @@ new sessions while running, device changes, and Chrome audio-service restarts.
 - **Audio** lives in the engine's ring (30 s per stream). A replacement worker re-decodes the utterance in progress.
   If a stream's backlog passes the ring, the oldest unprocessed audio is dropped and counted (`audio.gap`), never
   silently.
-- **Model set for this PC** (*hard-coded*, from the lab's measurements on this machine):
+- **Model set for this PC** (*hard-coded*, from the lab's measurements on this machine, all on
+  Vulkan; the CUDA build gets its own measurement in step 2):
   - L is large-v3-turbo on the GPU: first word p50 0.41 to 0.47 s, WER 5.1%.
   - Q is large-v3 on the GPU.
   - S is small on 4 CPU threads, warm.
