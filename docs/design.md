@@ -45,8 +45,10 @@ little JavaScript, because that's what browsers run.
 **Builds.** Windows binaries are built with the installed Windows Rust 1.98.1 (MSVC, Visual Studio Build Tools, CMake),
 from a mirror of the repo on `D:\murmurio-build` (cargo doesn't work from a `\\wsl.localhost` path). The portal is built
 in WSL. whisper.cpp runs on CUDA, so the GPU build needs an NVIDIA card (this PC has an RTX 4090) and the CUDA toolkit on
-Windows, with `CUDA_PATH` set. Another project on this PC is building whisper.cpp with CUDA; MurmurIO uses the toolkit
-it sets up and doesn't install or change one (open item B).
+Windows. `scripts/win-cargo.sh` builds with Visual Studio 2022, Ninja and a portable CUDA 13.1.1 (not a system install).
+`D:\murmurio-build\env.cmd`, local to this PC, sets `CUDA_PATH` and `LIBCLANG_PATH`. `--no-default-features` builds
+without CUDA. At run time the CUDA build needs `cublas64_13.dll` and `cublasLt64_13.dll`; step 8 copies them next to
+the engine.
 
 ## 3. Capture (built and measured on this PC, 2026-12-18)
 
@@ -99,12 +101,18 @@ new sessions while running, device changes, and Chrome audio-service restarts.
   If a stream's backlog passes the ring, the oldest unprocessed audio is dropped and counted (`audio.gap`), never
   silently.
 - **Model set for this PC** (*hard-coded*, from the lab's measurements on this machine, all on
-  Vulkan; the CUDA build gets its own measurement in step 2):
+  Vulkan; CUDA decode times are below):
   - L is large-v3-turbo on the GPU: first word p50 0.41 to 0.47 s, WER 5.1%.
   - Q is large-v3 on the GPU.
   - S is small on 4 CPU threads, warm.
   - The lab measured up to 3 models on the card at 7.1 GB peak VRAM, with no stalls.
-  - Until the CUDA build exists (open item B), L is small and Q is turbo, both on the CPU.
+  - Measured on CUDA (whisper.cpp 1.8.3, flash attention, RTX 4090, English clip, median of 20 decodes after the
+    first): turbo takes 43 ms for 3 s of audio and 89 ms for 11 s; small takes 42 and 122 ms. The first decode after
+    loading takes 130 to 224 ms, so a worker decodes once before it reports ready.
+  - **Open problem:** small on 4 CPU threads (i9-14900K) takes 5.3 to 6.7 s for either clip, because whisper always
+    encodes a 30 s window. That can't keep up with live speech. Step 3 has to try more threads, a shorter encoder
+    window or a smaller model before S counts as a live fallback.
+  - whisper.cpp falls back to the CPU without an error, so a GPU worker fails to load unless CUDA really started.
 - **Language** (*provisional*): one multilingual set, with language detected per utterance and limited to pt and en.
 - **Deferred to the Tet-a-tet step:** tiers T0 to T4, the governor and the benchmark.
 - **GPU device** is picked from ggml's own device list (name and LUID), not by DXGI index. DXGI sees extra adapters
@@ -311,7 +319,7 @@ This historical proposal considered optional remote storage. The development app
 ## 14. Build order (vertical slices)
 
 1. **Capture**: done. Mic and per-app loopback, tree de-duplication, stats (section 3).
-2. **Worker**: whisper-rs on CPU (small); WAV in, words with `p` out; worker frames, job object, VAD measured.
+2. **Worker**: whisper-rs on CUDA, with the CPU as fallback; WAV in, words with `p` out; worker frames, job object, VAD measured.
 3. **Engine**: mic and app streams, VAD, L finals with failover and the liveness watchdog, spool, hourly run files,
    heartbeat, in-engine watchdog.
 4. **Portal**: ingest with file retirement, login, overview, live captions.
@@ -324,8 +332,8 @@ This historical proposal considered optional remote storage. The development app
 8. **24/7**: Windows tasks, watch task, WSL keeper; reboot, logout, sleep and fault tests.
 9. **Tet-a-tet API**, tiers, governor and benchmark.
 
-GPU (CUDA) joins in step 2 as soon as the shared toolkit is ready. The CPU build stays as the fallback, with no other
-change to the worker.
+Step 2 so far: `murmurio-engine transcribe` decodes a WAV on CUDA (or with `--cpu`) into words with `p`. Still to do in
+step 2: the worker process with its frames, the job object, and VAD.
 
 ## 15. Open items for the owner
 
@@ -334,5 +342,4 @@ change to the worker.
   - Every app transcribed except a deny list.
   - Language detected per utterance, pt or en.
   - Nothing captured before logon.
-- **B.** CUDA toolkit: waiting for the version and path from the project that's setting it up. Separately, may I install
-  a current rclone in `~/.local/bin`?
+- **B.** May I install a current rclone in `~/.local/bin`?
