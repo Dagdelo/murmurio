@@ -5,6 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use wasapi::*;
+use windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::System::Threading::WaitForSingleObject;
 
 pub const RATE: usize = 16_000;
 
@@ -52,19 +54,10 @@ impl Stats {
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// Undoes this thread's COM initialisation when the capture thread ends. Declared first, so it drops last.
-struct ComGuard;
-impl Drop for ComGuard {
-    fn drop(&mut self) {
-        unsafe { windows::Win32::System::Com::CoUninitialize() }
-    }
-}
-
 /// Captures until `stop` is set, handing every batch of samples read after an event to `sink`. A sink error stops
 /// the capture and is returned. Runs on its own thread.
 pub fn run(target: Target, stop: Arc<AtomicBool>, mut sink: impl FnMut(&[f32]) -> Res<()>) -> Res<Stats> {
-    initialize_mta().ok()?;
-    let _com = ComGuard;
+    let _com = crate::sessions::init_com()?;
     let format = WaveFormat::new(32, 32, SampleType::Float, RATE, 1, None);
     let mut client = match target {
         Target::Mic => DeviceEnumerator::new()?.get_default_device(Direction::Capture)?.get_iaudioclient()?,
@@ -86,9 +79,14 @@ pub fn run(target: Target, stop: Arc<AtomicBool>, mut sink: impl FnMut(&[f32]) -
     while !stop.load(Ordering::Relaxed) {
         // Loopback keeps delivering (silent) packets while the app is quiet, as measured on 2026-12-18; the timeout
         // only lets us notice `stop` if the device stops delivering.
-        if event.wait_for_event(200).is_err() {
-            stats.timeouts += 1;
-            continue;
+        // wasapi's own wait reports a failed wait as a timeout.
+        match unsafe { WaitForSingleObject(event.as_handle(), 200) } {
+            WAIT_OBJECT_0 => {}
+            WAIT_TIMEOUT => {
+                stats.timeouts += 1;
+                continue;
+            }
+            _ => return Err(std::io::Error::last_os_error().into()),
         }
         while capture.get_next_packet_size()?.unwrap_or(0) > 0 {
             let before = bytes.len();

@@ -119,9 +119,18 @@ fn has_ancestor_in(pid: u32, set: &HashSet<u32>, table: &HashMap<u32, Proc>) -> 
     false
 }
 
-/// Ensures COM is initialised (multithreaded) on the calling thread.
-pub fn init_com() -> Result<()> {
-    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }
+/// COM on the calling thread (multithreaded) until the guard drops. Keep it declared before any COM object.
+pub struct ComGuard(());
+
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() }
+    }
+}
+
+pub fn init_com() -> Result<ComGuard> {
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+    Ok(ComGuard(()))
 }
 
 #[cfg(test)]
