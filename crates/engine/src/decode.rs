@@ -6,14 +6,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use whisper_rs::whisper_rs_sys::{ggml_log_level, ggml_log_level_GGML_LOG_LEVEL_DEBUG as DEBUG};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
 
-use crate::capture::{RATE, Res};
+use crate::capture::Res;
 use crate::words::{self, Token, Word};
 
 /// whisper.cpp falls back to the CPU without an error, and its log is the only place that says so.
 static CUDA_STARTED: AtomicBool = AtomicBool::new(false);
 
-/// whisper.cpp reads this far into a clip before it checks the length, and skips anything shorter anyway.
-const MIN_SAMPLES: usize = RATE / 10;
+/// The shortest clip whisper.cpp 1.8.3 decodes (11 mel frames, 112.5 ms). It returns no text and no error below this,
+/// and reads out of bounds under 201 samples.
+const MIN_SAMPLES: usize = 1800;
 
 /// Called from C, so it must never panic.
 unsafe extern "C" fn on_log(level: ggml_log_level, text: *const c_char, _: *mut c_void) {
@@ -55,7 +56,7 @@ impl Decoder {
     /// `audio` is 16 kHz mono. `lang` is a whisper code such as "pt", or None to detect it.
     pub fn decode(&mut self, audio: &[f32], lang: Option<&str>) -> Res<Vec<Word>> {
         if audio.len() < MIN_SAMPLES {
-            return Err("audio is shorter than 100 ms".into());
+            return Err(format!("audio has {} samples, whisper needs {MIN_SAMPLES}", audio.len()).into());
         }
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_language(lang);
