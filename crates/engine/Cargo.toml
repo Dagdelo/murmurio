@@ -9,9 +9,15 @@ publish.workspace = true
 name = "murmurio-engine"
 path = "src/main.rs"
 
+[features]
+default = ["cuda"]
+cuda = ["whisper-rs/cuda"]
+
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.28"
 hound = "3.5"
+# raw-api: the log callback that reports which backend started.
+whisper-rs = { version = "0.16", features = ["raw-api"] }
 
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62.2"
