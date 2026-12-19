@@ -58,7 +58,8 @@ WSL `msrdc`) ran concurrently at 16 kHz mono. Coverage was 99.8 to 100% of wall-
 packets was 24 ms; there were no timestamp gaps, timestamp errors or timeouts. Chrome's real audio came through.
 
 **Built so far:** one-shot discovery at start, mic plus every session's tree root, and the stats. **Planned (step 3):**
-new sessions while running, device changes, and Chrome audio-service restarts.
+new sessions while running, device changes, Chrome audio-service restarts, and re-checking a process's start time just
+before capturing it, so a pid reused since discovery can't capture the wrong app.
 
 - **Mic:** WASAPI shared capture of the default input, 16 kHz mono float via `AUTOCONVERTPCM` (the `wasapi` crate,
   MIT, wraps it).
@@ -70,7 +71,8 @@ new sessions while running, device changes, and Chrome audio-service restarts.
 - **No clipped onsets.** Loopback keeps delivering silent packets while an app is quiet (measured: 1,000 packets in
   10 s per idle app), so streams stay open for as long as the app's session exists instead of opening when sound
   starts. VAD decides what gets decoded; an open idle stream costs almost nothing.
-- **Gaps** are measured from packet timestamps (the device position counts device-rate frames, not converted ones).
+- **Gaps** are measured from packet timestamps (the device position counts device-rate frames, not converted ones). A
+  gap next to a packet whose timestamp Windows flags as bad isn't measured; those packets are counted instead.
 - **Chrome:** all tabs play through one `audio.mojom.AudioService` process (one session for 57 processes), so tabs in
   one Chrome instance can't be split from outside. Per-tab **attribution** comes from UI Automation: each tab's
   accessible name carries an "Audio playing" marker. The engine polls the tab strips every 500 ms, only while Chrome's
@@ -122,7 +124,8 @@ new sessions while running, device changes, and Chrome audio-service restarts.
   - L emits an interim every 300 ms, using LocalAgreement-2 (Macháček et al., 2023) over at most 6 s.
   - L also writes the final; Q's quality revision then replaces it.
 - **Word sanity** (from the lab): a word's end is clamped to be no earlier than its start, and a word over 64
-  characters is dropped as a token loop. Both are logged as content-free codes.
+  characters is dropped as a token loop. Step 3 logs both as content-free codes. Word times in clips long enough to give
+  several segments may be refined against the wrong audio in whisper.cpp 1.8.3 (found in review, not yet tested).
 - **Failover:**
   - A dead worker restarts with backoff 1, 2, 5, 10 and 30 s, and never gives up.
   - Q covers live decoding while L restarts; S is promoted when Q is also out.
