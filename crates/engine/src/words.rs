@@ -38,7 +38,8 @@ fn word(tokens: &[Token]) -> Option<Word> {
     if text.is_empty() || text.chars().count() > MAX_CHARS {
         return None;
     }
-    let punctuation = |t: &&Token| t.bytes.iter().all(|b| b.is_ascii_punctuation() || *b == b' ');
+    // A piece of a split character isn't valid UTF-8 and counts as part of the word.
+    let punctuation = |t: &&Token| std::str::from_utf8(t.bytes).is_ok_and(|s| !s.chars().any(char::is_alphanumeric));
     let mut ps: Vec<f32> = tokens.iter().filter(|t| !punctuation(t)).map(|t| t.p).collect();
     if ps.is_empty() {
         ps = tokens.iter().map(|t| t.p).collect();
@@ -71,8 +72,9 @@ mod tests {
 
     #[test]
     fn joins_a_character_split_across_tokens() {
-        let w = join([t(b" n\xc3", 0.9, 0, 5), t(b"\xa3o", 0.9, 5, 9)]);
-        assert_eq!(w[0].text, "não");
+        let w = join([t(b" n\xc3", 0.9, 0, 5), t(b"\xa3o", 0.7, 5, 9), t("…".as_bytes(), 0.1, 9, 9)]);
+        assert_eq!(w[0].text, "não…");
+        assert!((w[0].p - 0.8).abs() < 1e-6);
     }
 
     #[test]
