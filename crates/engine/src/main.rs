@@ -1,8 +1,12 @@
-//! MurmurIO engine. For now only `capture-test`: proves mic and per-app capture on this PC.
+//! MurmurIO engine. For now two commands that prove the parts on this PC: `capture-test` and `transcribe`.
 #[cfg(windows)]
 mod capture;
 #[cfg(windows)]
+mod decode;
+#[cfg(windows)]
 mod sessions;
+#[cfg(any(windows, test))]
+mod words;
 
 #[cfg(windows)]
 fn main() {
@@ -16,8 +20,15 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        Some("transcribe") => {
+            if let Err(e) = transcribe(&args[2..]) {
+                eprintln!("transcribe failed: {e}");
+                std::process::exit(1);
+            }
+        }
         _ => {
             eprintln!("usage: murmurio-engine capture-test [seconds] [--wav DIR]");
+            eprintln!("       murmurio-engine transcribe WAV --model FILE [--lang pt|en] [--cpu] [--repeat N]");
             std::process::exit(2);
         }
     }
@@ -111,6 +122,37 @@ fn capture_test(secs: u64, wav_dir: Option<String>) -> capture::Res<()> {
     }
     if failed > 0 {
         return Err(format!("{failed} stream(s) failed").into());
+    }
+    Ok(())
+}
+
+/// Decodes a 16 kHz mono WAV `--repeat` times and prints each decode's time, then the words with their confidence.
+#[cfg(windows)]
+fn transcribe(args: &[String]) -> capture::Res<()> {
+    let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
+    let wav = args.first().filter(|a| !a.starts_with("--")).ok_or("missing WAV")?;
+    let model = opt("--model").ok_or("missing --model FILE")?;
+    let repeat: usize = opt("--repeat").map_or(Ok(1), |n| n.parse())?;
+
+    let mut reader = hound::WavReader::open(wav)?;
+    let spec = reader.spec();
+    if spec.channels != 1 || spec.sample_rate != capture::RATE as u32 || spec.bits_per_sample != 16 {
+        return Err(format!("{wav} must be 16 kHz mono 16-bit, got {spec:?}").into());
+    }
+    let audio = reader.samples::<i16>().map(|s| s.map(|s| s as f32 / 32768.0)).collect::<Result<Vec<_>, _>>()?;
+
+    let started = std::time::Instant::now();
+    let mut decoder = decode::Decoder::load(model, !args.iter().any(|a| a == "--cpu"))?;
+    println!("load_ms\t{}", started.elapsed().as_millis());
+    let mut words = Vec::new();
+    for _ in 0..repeat.max(1) {
+        let started = std::time::Instant::now();
+        words = decoder.decode(&audio, opt("--lang").map(String::as_str))?;
+        println!("decode_ms\t{}", started.elapsed().as_millis());
+    }
+    println!("start_s\tend_s\tp\tword");
+    for w in words {
+        println!("{:.2}\t{:.2}\t{:.3}\t{}", w.start as f64 / 100.0, w.end as f64 / 100.0, w.p, w.text);
     }
     Ok(())
 }
