@@ -7,4 +7,4 @@ mirror=/mnt/d/murmurio-build/repo
 mkdir -p "$mirror"
 rsync -a --delete --exclude target --exclude .git "$repo/" "$mirror/"
 cd "$mirror"
-exec cargo.exe "$@"
+exec cmd.exe /c scripts\\win-cargo.cmd "$@"
