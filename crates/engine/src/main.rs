@@ -13,9 +13,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("capture-test") => {
-            let secs: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(10);
-            let wav_dir = args.iter().position(|a| a == "--wav").and_then(|i| args.get(i + 1)).cloned();
-            if let Err(e) = capture_test(secs, wav_dir) {
+            if let Err(e) = capture_test(&args[2..]) {
                 eprintln!("capture-test failed: {e}");
                 std::process::exit(1);
             }
@@ -43,11 +41,17 @@ fn main() {
 /// Captures the mic and every session-owning process tree for `secs`, then prints per-stream stats.
 /// Audio is written only when `wav_dir` is given; by default nothing is stored.
 #[cfg(windows)]
-fn capture_test(secs: u64, wav_dir: Option<String>) -> capture::Res<()> {
+fn capture_test(args: &[String]) -> capture::Res<()> {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    sessions::init_com()?;
+    let secs: u64 = match args.first().filter(|a| !a.starts_with("--")) {
+        Some(s) => s.parse().map_err(|e| format!("seconds: {e}"))?,
+        None => 10,
+    };
+    let wav_dir = opt(args, "--wav")?;
+
+    let _com = sessions::init_com()?;
     let pids = sessions::session_pids()?;
     let apps = sessions::tree_roots(&pids, &sessions::process_table()?);
     eprintln!("{} session pids, {} tree roots", pids.len(), apps.len());
@@ -100,6 +104,10 @@ fn capture_test(secs: u64, wav_dir: Option<String>) -> capture::Res<()> {
     let mut failed = 0;
     for (name, handle) in handles {
         match handle.join().expect("capture thread panicked") {
+            Ok(s) if s.frames == 0 => {
+                failed += 1;
+                println!("{name}\terror: no audio delivered");
+            }
             Ok(s) => println!(
                 "{name}\t{:.2}\t{:.3}\t{}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{:.4}",
                 s.frames as f64 / capture::RATE as f64,
@@ -126,13 +134,26 @@ fn capture_test(secs: u64, wav_dir: Option<String>) -> capture::Res<()> {
     Ok(())
 }
 
+/// The value after `name`, or None when the option isn't given.
+#[cfg(windows)]
+fn opt<'a>(args: &'a [String], name: &str) -> capture::Res<Option<&'a str>> {
+    let Some(i) = args.iter().position(|a| a == name) else { return Ok(None) };
+    match args.get(i + 1).filter(|v| !v.starts_with("--")) {
+        Some(v) => Ok(Some(v)),
+        None => Err(format!("{name} needs a value").into()),
+    }
+}
+
 /// Decodes a 16 kHz mono WAV `--repeat` times and prints each decode's time, then the words with their confidence.
 #[cfg(windows)]
 fn transcribe(args: &[String]) -> capture::Res<()> {
-    let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
     let wav = args.first().filter(|a| !a.starts_with("--")).ok_or("missing WAV")?;
-    let model = opt("--model").ok_or("missing --model FILE")?;
-    let repeat: usize = opt("--repeat").map_or(Ok(1), |n| n.parse())?;
+    let model = opt(args, "--model")?.ok_or("missing --model FILE")?;
+    let lang = opt(args, "--lang")?;
+    if lang.is_some_and(|l| l != "pt" && l != "en") {
+        return Err("--lang must be pt or en".into());
+    }
+    let repeat: std::num::NonZeroUsize = opt(args, "--repeat")?.unwrap_or("1").parse().map_err(|e| format!("--repeat: {e}"))?;
 
     let mut reader = hound::WavReader::open(wav)?;
     let spec = reader.spec();
@@ -145,9 +166,9 @@ fn transcribe(args: &[String]) -> capture::Res<()> {
     let mut decoder = decode::Decoder::load(model, !args.iter().any(|a| a == "--cpu"))?;
     println!("load_ms\t{}", started.elapsed().as_millis());
     let mut words = Vec::new();
-    for _ in 0..repeat.max(1) {
+    for _ in 0..repeat.get() {
         let started = std::time::Instant::now();
-        words = decoder.decode(&audio, opt("--lang").map(String::as_str))?;
+        words = decoder.decode(&audio, lang)?;
         println!("decode_ms\t{}", started.elapsed().as_millis());
     }
     println!("start_s\tend_s\tp\tword");
