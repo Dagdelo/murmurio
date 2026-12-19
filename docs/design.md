@@ -34,7 +34,7 @@ little JavaScript, because that's what browsers run.
 | Need | Crate or tool | Why, and what was checked |
 |---|---|---|
 | Windows APIs (WASAPI, sessions, UI Automation, DXGI) | `windows` 0.62 | Microsoft's own bindings, MIT or Apache. The probe builds and runs with it here |
-| Speech recognition | `whisper-rs` 0.16 (whisper.cpp) | Unlicense. Features `vulkan` and `cuda`. Wraps whisper.cpp's Silero VAD |
+| Speech recognition | `whisper-rs` 0.16 (whisper.cpp) | Unlicense. Built with the `cuda` feature (owner decision, 2026-12-19). Wraps whisper.cpp's Silero VAD |
 | VAD for streaming | Open, decided in step 2 | whisper-rs-sys 0.15's whisper.cpp lacks the streaming `no_reset` VAD call. Options: a newer pinned whisper.cpp, or a small pure-Rust VAD. I'll measure both on recorded audio |
 | WAV spool | `hound` | Small, pure Rust |
 | Portal HTTP and SSE | `axum` on `tokio` | The usual Rust stack for HTTP with streaming responses |
@@ -44,8 +44,9 @@ little JavaScript, because that's what browsers run.
 
 **Builds.** Windows binaries are built with the installed Windows Rust 1.98.1 (MSVC, Visual Studio Build Tools, CMake),
 from a mirror of the repo on `D:\murmurio-build` (cargo doesn't work from a `\\wsl.localhost` path). The portal is built
-in WSL. The GPU build needs the Vulkan SDK on Windows for its shader compiler; it isn't installed (open item B). CUDA is
-the alternative on NVIDIA only.
+in WSL. whisper.cpp runs on CUDA, so the GPU build needs an NVIDIA card (this PC has an RTX 4090) and the CUDA toolkit on
+Windows, with `CUDA_PATH` set. Another project on this PC is building whisper.cpp with CUDA; MurmurIO uses the toolkit
+it sets up and doesn't install or change one (open item B).
 
 ## 3. Capture (built and measured on this PC, 2026-12-18)
 
@@ -102,7 +103,7 @@ new sessions while running, device changes, and Chrome audio-service restarts.
   - Q is large-v3 on the GPU.
   - S is small on 4 CPU threads, warm.
   - The lab measured up to 3 models on the card at 7.1 GB peak VRAM, with no stalls.
-  - Until the GPU build exists (open item B), L is small and Q is turbo, both on the CPU.
+  - Until the CUDA build exists (open item B), L is small and Q is turbo, both on the CPU.
 - **Language** (*provisional*): one multilingual set, with language detected per utterance and limited to pt and en.
 - **Deferred to the Tet-a-tet step:** tiers T0 to T4, the governor and the benchmark.
 - **GPU device** is picked from ggml's own device list (name and LUID), not by DXGI index. DXGI sees extra adapters
@@ -322,7 +323,8 @@ This historical proposal considered optional remote storage. The development app
 8. **24/7**: Windows tasks, watch task, WSL keeper; reboot, logout, sleep and fault tests.
 9. **Tet-a-tet API**, tiers, governor and benchmark.
 
-GPU (Vulkan) joins as soon as the SDK is approved. The worker is built to switch backend with no other change.
+GPU (CUDA) joins in step 2 as soon as the shared toolkit is ready. The CPU build stays as the fallback, with no other
+change to the worker.
 
 ## 15. Open items for the owner
 
@@ -331,4 +333,5 @@ GPU (Vulkan) joins as soon as the SDK is approved. The worker is built to switch
   - Every app transcribed except a deny list.
   - Language detected per utterance, pt or en.
   - Nothing captured before logon.
-- **B.** May I install the Vulkan SDK (LunarG) on Windows for GPU builds, and a current rclone in `~/.local/bin`?
+- **B.** CUDA toolkit: waiting for the version and path from the project that's setting it up. Separately, may I install
+  a current rclone in `~/.local/bin`?
