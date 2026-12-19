@@ -120,7 +120,8 @@ fn has_ancestor_in(pid: u32, set: &HashSet<u32>, table: &HashMap<u32, Proc>) -> 
 }
 
 /// COM on the calling thread (multithreaded) until the guard drops. Keep it declared before any COM object.
-pub struct ComGuard(());
+/// The pointer marker keeps it on its thread, where COM has to be released.
+pub struct ComGuard(std::marker::PhantomData<*const ()>);
 
 impl Drop for ComGuard {
     fn drop(&mut self) {
@@ -130,7 +131,7 @@ impl Drop for ComGuard {
 
 pub fn init_com() -> Result<ComGuard> {
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
-    Ok(ComGuard(()))
+    Ok(ComGuard(std::marker::PhantomData))
 }
 
 #[cfg(test)]
