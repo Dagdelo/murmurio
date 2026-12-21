@@ -25,6 +25,78 @@ fn owner(core: &mut Core) -> Result<()> {
 }
 
 #[test]
+fn nemotron_is_opt_in_and_requires_a_verified_cuda_kit() -> Result<()> {
+    use murmurio_protocol::{Backend, Device, Model};
+    let data = tempfile::tempdir()?;
+    let (tx, _rx) = mpsc::sync_channel(64);
+    let mut core = Core::new(data.path(), data.path(), tx)?;
+    owner(&mut core)?;
+    let mut settings = core.policy.settings.clone();
+    assert_eq!(settings.model, Model::Turbo);
+    settings.model = Model::Nemotron;
+    assert!(core.configure(settings.clone()).is_err());
+    core.nemotron = true;
+    for device in [Device::Cpu, Device::Gpu, Device::Auto] {
+        assert!(
+            core.configure(Settings {
+                device,
+                ..settings.clone()
+            })
+            .is_err()
+        );
+    }
+    core.configure(settings.clone())?;
+    core.nemotron = false;
+    assert!(core.resume().is_err());
+    assert!(core.paused());
+    core.nemotron = true;
+    core.resume()?;
+    let ready = |backend| {
+        Envelope {
+            seq: 1,
+            report: Report::Ready {
+                backend,
+                adapter: "Test".into(),
+            },
+        }
+        .encode(&[])
+    };
+    assert!(core.report(1, &ready(Backend::Cpu)?).is_err());
+    core.report(1, &ready(Backend::Cuda)?)?;
+    let state = core.state()?;
+    assert_eq!(state["settings"]["model"], "nemotron");
+    assert_eq!(state["backend"], "cuda");
+    core.report(
+        1,
+        &Envelope {
+            seq: 2,
+            report: Report::Timing {
+                slot: 0,
+                queue_ms: 0,
+                decode_ms: 20,
+                samples: 0,
+                depth: 0,
+            },
+        }
+        .encode(&[])?,
+    )?;
+    let failure = Report::Fault {
+        reason: murmurio_protocol::Fault::ModelUnavailable,
+    };
+    core.event(Event::Control(1, serde_json::to_vec(&failure)?))?;
+    core.event(Event::EngineStopped(1))?;
+    core.pause()?;
+    assert_eq!(core.state()?["nemotron"], false);
+    assert!(core.paused() && core.resume().is_err());
+    core.configure(Settings {
+        model: Model::Turbo,
+        ..settings
+    })?;
+    assert_eq!(core.state()?["settings"]["model"], "turbo");
+    Ok(())
+}
+
+#[test]
 fn acknowledged_audio_and_text_survive_a_worker_restart_and_stop_fences_the_lease() -> Result<()> {
     let data = tempfile::tempdir()?;
     let config = tempfile::tempdir()?;
