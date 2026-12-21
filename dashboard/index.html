@@ -71,6 +71,7 @@
       <section id="live" hidden>
         <div class="heading">
           <h1>Live transcript</h1>
+          <button class="copyFormat push">Copy format</button>
           <button id="freeze">Pause updates</button>
         </div>
         <div class="surface">
@@ -97,7 +98,7 @@
         </div>
       </section>
       <section id="history" hidden>
-        <div class="heading"><h1>History</h1><small id="zone"></small></div>
+        <div class="heading"><h1>History</h1><small id="zone"></small><button class="copyFormat push">Copy format</button></div>
         <div class="surface">
           <search>
             <form id="filters" autocomplete="off" method="post">
@@ -144,7 +145,7 @@
         </div>
       </section>
       <section id="settings" hidden>
-        <div class="heading"><h1>Settings</h1><small id="storage"></small></div>
+        <div class="heading"><h1>Settings</h1><small id="storage"></small><button class="copyFormat push">Copy format</button></div>
         <form class="surface" id="preferences" method="post">
           <fieldset>
             <legend>Audio sources</legend>
@@ -179,6 +180,38 @@
     <button id="copyAll">Copy all…</button>
     <form method="dialog"><label>Source <select id="oneSource"></select></label>
       <button type="button" id="copySource">Copy source…</button><button>Cancel</button>
+    </form>
+  </dialog>
+  <dialog id="format" aria-labelledby="formatTitle">
+    <h1 id="formatTitle">Copy format</h1>
+    <p>Change how copied lines look. History keeps the original names and times.</p>
+    <form id="copyPreferences" autocomplete="off" method="post">
+      <label>Timestamp
+        <select id="timestamp">
+          <option value="YYYY-MM-DD HH:mm:ss Z">Full · 2026-12-21 14:06:31 -03:00</option>
+          <option value="YYYY-MM-DD HH:mm:ss">Date and time · 2026-12-21 14:06:31</option>
+          <option value="HH:mm:ss">Time · 14:06:31</option>
+          <option value="HH:mm">Compact · 14:06</option>
+          <option value="">Hidden</option>
+          <option value="custom">Custom…</option>
+        </select>
+      </label>
+      <div id="customStamp" hidden>
+        <label>Custom timestamp <input id="mask" maxlength="48" placeholder="[HH:mm:ss]" spellcheck="false" aria-describedby="maskHelp"></label>
+        <small id="maskHelp">Use YYYY or YY for year, MM for month, DD for day, HH for hour, mm for minutes, ss for seconds and Z for the local offset.</small>
+      </div>
+      <fieldset id="aliasFields">
+        <legend>Source aliases</legend>
+        <label>Source <select id="aliasSource"></select></label>
+        <label>Copy as <input id="alias" spellcheck="false" aria-describedby="aliasHint" maxlength="128"></label>
+        <small id="aliasHint">Leave blank to keep the source name. Edit multiple sources before saving.</small>
+      </fieldset>
+      <div class="example"><small>Copy preview</small><output id="formatPreview"></output></div>
+      <p id="formatError" role="alert"></p>
+      <footer>
+        <button type="button" id="cancelFormat">Cancel</button>
+        <button class="primary" id="saveFormat">Save format</button>
+      </footer>
     </form>
   </dialog>
   <dialog id="clipboard" aria-labelledby="copyScope">

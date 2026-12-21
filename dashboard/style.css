@@ -153,6 +153,16 @@ dialog::backdrop { background: #061e3290; overflow: hidden; overscroll-behavior:
 dialog form { margin-top: 1.4rem; justify-content: flex-end }
 dialog h1 { font-size: 1.35rem }
 dialog p, blockquote { white-space: pre-line }
+#format form { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; margin-top: 1rem }
+#copyPreferences label { display: grid; gap: .25rem; grid-template-columns: minmax(0, 1fr); margin: 0 }
+#aliasFields { display: grid; padding: .65rem 0 0; gap: .5rem .8rem; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)) }
+#aliasFields legend { padding-top: .85rem }
+#aliasHint { grid-column: 1 / -1 }
+#copyPreferences footer { justify-content: flex-end; padding: 0; border: 0 }
+#formatError { color: #993129; margin: 0 }
+#formatError:empty { display: none }
+#format .example { padding: .8rem 1rem; background: #edf8f6; border-radius: .5rem }
+#formatPreview { display: block; margin-top: .25rem; white-space: pre-wrap; overflow-wrap: anywhere }
 blockquote { margin: 1rem 0; padding-left: .9rem; border-left: 3px solid var(--teal); white-space: pre-wrap }
 audio { width: 100% }
 #part { display: block; width: 100%; min-height: 10rem; resize: vertical }

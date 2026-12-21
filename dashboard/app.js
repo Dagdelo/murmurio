@@ -368,6 +368,78 @@ async function connect(code) {
     notice('Settings saved.')
   }
 
+  async function editCopyFormat() {
+    const dialog = $('#format')
+    const previous = await api('/copy-format')
+    if (!active() || dialog.open) return
+    const { timestamp, aliases } = structuredClone(previous)
+    const field = $('#timestamp')
+    const mask = $('#mask')
+    const source = $('#aliasSource')
+    const alias = $('#alias')
+    const error = $('#formatError')
+    const submit = $('#saveFormat')
+    const names = new Map(Array.from($('#origin').options).filter(o => o.value).map(o => [o.value, o.text]))
+    const sources = new Map(names)
+    for (const [id, name] of Object.entries(aliases)) {
+      if (!sources.has(id)) sources.set(id, name + ' (unavailable)')
+    }
+    source.replaceChildren(...Array.from(sources, ([id, name]) => new Option(name, id)))
+    $('#aliasFields').hidden = !source.options.length
+    field.value = [...field.options].some(o => o.value === timestamp) ? timestamp : 'custom'
+    mask.value = timestamp || '[HH:mm:ss]'
+    const pattern = () => field.value === 'custom' ? mask.value.trim() : field.value
+    const example = { YYYY: '2026', YY: '26', MM: '12', DD: '21', HH: '14', mm: '06', ss: '31', Z: '-03:00' }
+    const tokens = /YYYY|YY|MM|DD|HH|mm|ss|Z/g
+    function preview() {
+      $('#customStamp').hidden = field.value !== 'custom'
+      const stamp = pattern()
+      const valid = stamp.match(tokens) && !/[^ .,:/_\[\]()T-]/.test(stamp.replace(tokens, ''))
+      error.textContent = ''
+      if (field.value === 'custom' && !valid) error.textContent = 'Use timestamp tokens and separators, for example [HH:mm:ss].'
+      else if (Object.values(aliases).some(value => [...value].length > 64)) error.textContent = 'Use up to 64 characters per alias.'
+      else if (Object.keys(aliases).length > 64) error.textContent = 'Keep up to 64 aliases. Clear one before adding another.'
+      submit.disabled = !!error.textContent
+      const name = alias.value.trim() || names.get(source.value) || 'Source'
+      $('#formatPreview').textContent = [stamp.replace(tokens, token => example[token]), name, 'See you tomorrow.'].filter(Boolean).join(' · ')
+    }
+    source.onchange = () => {
+      alias.placeholder = names.get(source.value) || 'Original name'
+      alias.value = aliases[source.value] ?? ''
+      preview()
+    }
+    alias.oninput = () => {
+      if (alias.value.trim()) aliases[source.value] = alias.value.trim()
+      else delete aliases[source.value]
+      preview()
+    }
+    field.onchange = mask.oninput = preview
+    source.onchange()
+    const form = $('#copyPreferences')
+    $('#cancelFormat').onclick = () => dialog.close()
+    dialog.oncancel = event => { if (form.inert) event.preventDefault() }
+    form.onsubmit = event => {
+      event.preventDefault()
+      if (form.inert || submit.disabled) return
+      form.inert = true
+      run(async () => {
+        try {
+          await api('/copy-format', { previous, format: { timestamp: pattern(), aliases } }, { method: 'PUT' })
+          if (!active()) return
+          dialog.close()
+          notice('Copy format saved.')
+        } catch (e) {
+          if (!active()) return
+          error.textContent = e.status === 409 ? 'Copy format changed in another window. Close and reopen it to load the new settings.' :
+            e.status === 400 ? 'Check the timestamp and aliases. Use one line per alias.' : 'Could not save the copy format. Try again.'
+        } finally {
+          form.inert = false
+        }
+      })
+    }
+    dialog.showModal()
+  }
+
   let copying
   document.addEventListener('copy', () => {
     if (!$('#clipboard')?.open) copying?.abort()
@@ -606,6 +678,7 @@ async function connect(code) {
     dashboard = transcripts({ api, run, copy, show, signal, openPassage })
     charts = metrics(api, signal)
     for (const button of document.querySelectorAll('nav button')) button.onclick = () => show(button.dataset.page)
+    for (const button of document.querySelectorAll('.copyFormat')) button.onclick = () => run(editCopyFormat)
     const compact = matchMedia('(width < 62rem)')
     const monitor = $('#monitor')
     const updateLayout = () => { monitor.popover = compact.matches ? 'auto' : null }
