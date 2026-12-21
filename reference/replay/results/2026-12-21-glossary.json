@@ -1,0 +1,143 @@
+{
+  "profile": "fleurs-dev-opus24-glossary-calibration",
+  "runner_sha256": "2a9f83918258eebaba243be1c61119141e1c734a306752885bcb65be33feadc2",
+  "replay_sha256": "a1887fb11604c6c35694c667d00175c8e66a1b051485e17605063521380898c7",
+  "engine_sha256": "5d078e6f540963a5df04d23806e100c5d8d55e2cf207406f676df9c3cc6a296a",
+  "native_manifest_sha256": "c63d27a53b1c838366d633dc7c7ff05d76d00988607c6f11e57d6ce2ed82f021",
+  "nemotron_asr_manifest_sha256": "941cf94331b44d9bb27df42ed1146cba3f52bb4821d3900286871df8d9f22d47",
+  "nemotron_vad_manifest_sha256": "e4da2a34e34cd9dae30a3553e0c0527c8cd5ba13b12c3b84edf15984b0783f41",
+  "pt-BR": {
+    "wav_set_sha256": "f8332222f1b47ca88cc1282a278134a7db8efda6e7cc5129c02da81a77654d53",
+    "whisper": {
+      "off": {
+        "clips": 2,
+        "reference_words": 33,
+        "errors": 6,
+        "target_references": 1,
+        "target_errors": 1,
+        "false_mentions": 0,
+        "control_false_mentions": 0,
+        "finals": 4,
+        "duplicate_finals": 0,
+        "gaps": 0,
+        "discards": 1,
+        "empty_clips": 0,
+        "wer_percent": 18.181818181818183
+      },
+      "on": {
+        "clips": 2,
+        "reference_words": 33,
+        "errors": 4,
+        "target_references": 1,
+        "target_errors": 1,
+        "false_mentions": 0,
+        "control_false_mentions": 0,
+        "finals": 4,
+        "duplicate_finals": 0,
+        "gaps": 0,
+        "discards": 1,
+        "empty_clips": 0,
+        "wer_percent": 12.121212121212121
+      }
+    },
+    "nemotron": {
+      "off": {
+        "clips": 2,
+        "reference_words": 33,
+        "errors": 8,
+        "target_references": 1,
+        "target_errors": 1,
+        "false_mentions": 0,
+        "control_false_mentions": 0,
+        "finals": 4,
+        "duplicate_finals": 0,
+        "gaps": 0,
+        "discards": 1,
+        "empty_clips": 0,
+        "wer_percent": 24.242424242424242
+      },
+      "on": {
+        "clips": 2,
+        "reference_words": 33,
+        "errors": 7,
+        "target_references": 1,
+        "target_errors": 1,
+        "false_mentions": 0,
+        "control_false_mentions": 0,
+        "finals": 4,
+        "duplicate_finals": 0,
+        "gaps": 0,
+        "discards": 1,
+        "empty_clips": 0,
+        "wer_percent": 21.21212121212121
+      }
+    }
+  },
+  "en-US": {
+    "wav_set_sha256": "9c0ee44413a650f3d988ef5b8f98fc1a0959871e41031e3438fc60e7e3f97f86",
+    "whisper": {
+      "off": {
+        "clips": 2,
+        "reference_words": 48,
+        "errors": 6,
+        "target_references": 3,
+        "target_errors": 3,
+        "false_mentions": 0,
+        "control_false_mentions": 0,
+        "finals": 3,
+        "duplicate_finals": 0,
+        "gaps": 0,
+        "discards": 0,
+        "empty_clips": 0,
+        "wer_percent": 12.5
+      },
+      "on": {
+        "clips": 2,
+        "reference_words": 48,
+        "errors": 5,
+        "target_references": 3,
+        "target_errors": 3,
+        "false_mentions": 0,
+        "control_false_mentions": 0,
+        "finals": 3,
+        "duplicate_finals": 0,
+        "gaps": 0,
+        "discards": 0,
+        "empty_clips": 0,
+        "wer_percent": 10.416666666666666
+      }
+    },
+    "nemotron": {
+      "off": {
+        "clips": 2,
+        "reference_words": 48,
+        "errors": 5,
+        "target_references": 3,
+        "target_errors": 3,
+        "false_mentions": 0,
+        "control_false_mentions": 0,
+        "finals": 3,
+        "duplicate_finals": 0,
+        "gaps": 0,
+        "discards": 0,
+        "empty_clips": 0,
+        "wer_percent": 10.416666666666666
+      },
+      "on": {
+        "clips": 2,
+        "reference_words": 48,
+        "errors": 4,
+        "target_references": 3,
+        "target_errors": 2,
+        "false_mentions": 0,
+        "control_false_mentions": 0,
+        "finals": 3,
+        "duplicate_finals": 0,
+        "gaps": 0,
+        "discards": 0,
+        "empty_clips": 0,
+        "wer_percent": 8.333333333333334
+      }
+    }
+  }
+}
