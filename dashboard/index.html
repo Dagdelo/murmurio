@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pair dashboard · MurmurIO</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+<svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="wave" viewBox="0 0 32 32"><path stroke-width="3.5" d="M3 14v4m6.5-10v16M16 3v26m6.5-19v12M29 14v4"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l3 2"/></symbol>
+  <symbol id="chart" viewBox="0 0 24 24"><path d="M4 20V4m0 16h17M9 15v-4m5 4V5m5 10V8"/></symbol>
+  <symbol id="tune" viewBox="0 0 24 24"><path d="M3 7h4m6 0h8M3 17h9m6 0h3"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16H3V5q0-2 2-2h11v1"/></symbol>
+  <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 1 0 14 0m-7 7v4"/></symbol>
+  <symbol id="app" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 1 1 10 0v3m-5 5v2"/><rect x="4" y="10" width="16" height="11" rx="2"/></symbol>
+</svg>
+<div id="gate">
+  <main class="pair">
+    <div class="brand"><svg aria-hidden="true"><use href="#wave"/></svg>MurmurIO</div>
+    <svg id="art" aria-hidden="true" viewBox="0 0 480 110" preserveAspectRatio="none"></svg>
+    <div class="entry">
+      <h1>Pair this dashboard</h1>
+      <p>In the Windows tray, choose <strong>Open dashboard</strong> in MurmurIO. Enter the one-time code shown on this PC.</p>
+      <form id="pair" autocomplete="off" method="post">
+        <label for="code">Pairing code</label>
+        <input id="code" inputmode="numeric" pattern="[0-9]{10,}" maxlength="32" placeholder="10-digit code" required autofocus>
+        <button class="primary">Connect</button>
+      </form>
+      <button id="reconnect" class="primary" hidden>Reconnect</button>
+      <p role="alert" id="issue"></p>
+      <noscript>This local dashboard requires JavaScript.</noscript>
+      <small><svg aria-hidden="true"><use href="#lock"/></svg> Local access · This tab only</small>
+    </div>
+  </main>
+</div>
+<div id="root"></div>
+<template id="panel">
+  <a class="skip" href="#content">Skip to content</a>
+  <aside>
+    <div class="brand"><svg aria-hidden="true"><use href="#wave"/></svg>MurmurIO</div>
+    <div class="capture">
+      <div id="status" role="status"></div>
+      <button id="control"></button>
+    </div>
+    <button id="monitorToggle" popovertarget="monitor">Sources</button>
+    <div class="monitor" id="monitor" role="region" aria-label="Capture details" tabindex="0">
+      <p id="reason"></p>
+      <h2>Audio sources</h2>
+      <ul id="monitored"></ul>
+      <button id="manage"><svg aria-hidden="true"><use href="#tune"/></svg>Manage sources</button>
+      <h2>Transcription</h2>
+      <p id="engine"></p>
+      <h2>Local retention</h2>
+      <p id="retention"></p>
+    </div>
+    <button id="exit"><svg aria-hidden="true"><use href="#lock"/></svg>Sign out</button>
+  </aside>
+  <div class="workspace">
+    <nav aria-label="Dashboard">
+      <button data-page="live"><svg aria-hidden="true"><use href="#wave"/></svg>Live</button>
+      <button data-page="history"><svg aria-hidden="true"><use href="#clock"/></svg>History</button>
+      <button data-page="metrics"><svg aria-hidden="true"><use href="#chart"/></svg>Metrics</button>
+      <button data-page="settings"><svg aria-hidden="true"><use href="#tune"/></svg>Settings</button>
+    </nav>
+    <main id="content" tabindex="-1">
+      <p role="status" id="message"></p>
+      <section id="live" hidden>
+        <div class="heading">
+          <h1>Live transcript</h1>
+          <button id="freeze">Pause updates</button>
+        </div>
+        <div class="surface">
+          <search>
+            <select id="source" aria-label="Filter by source"><option value="">All sources</option></select>
+            <select id="language" aria-label="Filter by language"><option value="">Both languages</option><option value="en">English</option><option value="pt">Portuguese</option></select>
+            <button class="primary push" id="copyNew"><svg aria-hidden="true"><use href="#copy"/></svg><span></span></button>
+            <button id="copyMore" commandfor="scopes" command="show-modal">More copy options</button>
+          </search>
+          <div class="scroll" tabindex="0" role="region" aria-label="Live transcript">
+            <table class="transcript">
+              <thead><tr><th scope="col" aria-label="Select"></th><th scope="col">Time</th><th scope="col">Source</th><th scope="col">Language</th><th scope="col">Transcript</th></tr></thead>
+              <tbody id="lines"></tbody>
+            </table>
+            <div class="empty" id="empty"></div>
+          </div>
+          <footer>
+            <button id="copySelected" disabled>Copy selected</button>
+            <button id="clearSelected" hidden>Clear selection</button>
+            <span class="push" id="following"></span>
+            <button id="latest" hidden>Go to latest ↓</button>
+            <button id="older">Older lines</button>
+          </footer>
+        </div>
+      </section>
+      <section id="history" hidden>
+        <div class="heading"><h1>History</h1><small id="zone"></small></div>
+        <div class="surface">
+          <search>
+            <form id="filters" autocomplete="off" method="post">
+              <input id="query" type="search" placeholder="Search words…" aria-label="Search transcript" spellcheck="false">
+              <input id="tab" type="search" placeholder="Chrome tab title…" aria-label="Search saved Chrome tab titles" spellcheck="false">
+              <select id="origin" aria-label="Filter by source"><option value="">All sources</option></select>
+              <select id="lang" aria-label="Filter by language"><option value="">Both languages</option><option value="en">English</option><option value="pt">Portuguese</option></select>
+              <label>From <input id="from" type="datetime-local"></label>
+              <label>To <input id="to" type="datetime-local"></label>
+              <button type="reset">Clear filters</button>
+              <button>Search</button>
+            </form>
+          </search>
+          <div class="scroll" tabindex="0" role="region" aria-label="Search results">
+            <table class="transcript">
+              <thead><tr><th scope="col">Local time</th><th scope="col">Source</th><th scope="col">Transcript</th><th scope="col" aria-label="Actions"></th></tr></thead>
+              <tbody id="results"></tbody>
+            </table>
+            <p class="empty" id="noResults"></p>
+          </div>
+          <footer>
+            <button id="copyResults"><svg aria-hidden="true"><use href="#copy"/></svg>Copy results…</button>
+            <span id="page" class="push"></span>
+            <button id="prev">Previous</button><button id="next">Next</button>
+          </footer>
+        </div>
+      </section>
+      <section id="metrics" hidden>
+        <div class="heading"><h1>Metrics</h1><small id="updated" role="status"></small></div>
+        <div class="surface">
+          <form id="interval" method="post">
+            <select id="window" name="window" aria-label="Time window">
+              <option value="15">15 minutes</option><option value="60" selected>1 hour</option><option value="1440">24 hours</option><option value="10080">7 days</option><option value="43200">30 days</option><option value="custom">Custom</option>
+            </select>
+            <label hidden>From <input type="datetime-local" id="since"></label>
+            <label hidden>To <input type="datetime-local" id="until"></label>
+            <button class="primary">Refresh</button>
+            <label><input id="auto" type="checkbox" checked> Live updates</label>
+          </form>
+          <div id="graphs"></div>
+          <p class="empty" id="noMetrics"></p>
+        </div>
+      </section>
+      <section id="settings" hidden>
+        <div class="heading"><h1>Settings</h1><small id="storage"></small></div>
+        <form class="surface" id="preferences" method="post">
+          <fieldset>
+            <legend>Audio sources</legend>
+            <p>Choose a microphone or apps. Each app includes its child processes. Audio from multiple tabs can be mixed.</p>
+            <div id="available"></div>
+            <div id="chromeOption" hidden>
+              <label><input type="checkbox" id="chrome_titles" aria-describedby="titleHint"> Save Chrome tab titles</label>
+              <p id="titleHint">Tab titles can contain private information. Known titles are saved locally with the transcript and searchable in History. Mixed or uncertain tabs stay unlabelled. Title capture stops when Windows locks.</p>
+            </div>
+            <button type="button" id="discover">Refresh sources</button>
+          </fieldset>
+          <fieldset>
+            <legend>Transcription</legend>
+            <label>Model <select id="model"><option value="turbo">Large v3 Turbo</option><option value="small">Small</option></select></label>
+            <label>Processor <select id="device"><option value="auto">Automatic</option><option value="cuda">CUDA</option><option value="gpu">GPU</option><option value="cpu">CPU</option></select></label>
+            <label><input type="checkbox" id="lock_capture"> Continue recording while Windows is locked</label>
+          </fieldset>
+          <fieldset>
+            <legend>Local retention</legend>
+            <p>Only detected speech can be saved. Turning off audio stops new clips. Existing clips follow the saved window. Low storage can shorten retention or suspend new clips.</p>
+            <label>Audio <select id="audio_days"><option value="0">Off</option><option value="1">1 day</option><option value="7">7 days</option><option value="30">30 days</option></select></label>
+            <label>Text <select id="text_days"><option value="1">1 day</option><option value="7">7 days</option><option value="30">30 days</option></select></label>
+          </fieldset>
+          <footer><span id="pauseHint">Pause capture before saving changes.</span><button type="button" id="reset">Discard changes</button><button class="primary">Review changes</button></footer>
+        </form>
+      </section>
+    </main>
+  </div>
+  <dialog id="scopes" aria-labelledby="choose">
+    <h1 id="choose">Copy transcript</h1>
+    <p>Copy all includes every retained line and updates the Copy new count. Copying a source keeps the count unchanged.</p>
+    <button id="copyAll">Copy all…</button>
+    <form method="dialog"><label>Source <select id="oneSource"></select></label>
+      <button type="button" id="copySource">Copy source…</button><button>Cancel</button>
+    </form>
+  </dialog>
+  <dialog id="clipboard" aria-labelledby="copyScope">
+    <h1 id="copyScope"></h1>
+    <p id="summary"></p>
+    <textarea id="part" aria-label="Text to copy" readonly spellcheck="false"></textarea>
+    <p id="feedback" role="status"></p>
+    <form method="dialog"><button>Close</button><button class="primary" type="button" id="write">Copy</button></form>
+  </dialog>
+  <dialog id="passage" aria-labelledby="time">
+    <h1 id="time"></h1>
+    <p id="details"></p>
+    <blockquote id="words"></blockquote>
+    <details id="wordDetails" hidden>
+      <summary>Word timing and model scores</summary>
+      <p>Times are relative to the start of this passage. Raw model scores are uncalibrated.</p>
+      <div class="scroll" tabindex="0" role="region" aria-label="Word timing and model scores">
+        <table>
+          <thead><tr><th scope="col">Word</th><th scope="col">Start (ms)</th><th scope="col">End (ms)</th><th scope="col">Raw score</th></tr></thead>
+          <tbody id="wordRows"></tbody>
+        </table>
+      </div>
+    </details>
+    <p id="availability" role="status"></p>
+    <audio controls hidden controlslist="nodownload"></audio>
+    <button id="play"></button>
+    <form method="dialog"><button type="button" id="remove" class="danger">Delete…</button><button type="button" id="context">Show context</button><button type="button" id="copyOne">Copy</button><button>Close</button></form>
+  </dialog>
+  <dialog id="confirm" aria-labelledby="prompt">
+    <h1 id="prompt"></h1>
+    <p id="effect"></p>
+    <form method="dialog"><button autofocus>Cancel</button><button id="approve" value="yes"></button></form>
+  </dialog>
+</template>
+</body>
+</html>
