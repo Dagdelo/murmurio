@@ -115,6 +115,9 @@ pub struct Engine {
     permission: Permission,
 }
 
+#[cfg(all(windows, feature = "local"))]
+pub mod local;
+
 #[derive(Clone)]
 pub struct Permission {
     deadline: Arc<AtomicU64>,
