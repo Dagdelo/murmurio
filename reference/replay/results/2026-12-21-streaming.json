@@ -1,0 +1,108 @@
+{
+  "profile": "fleurs-dev-opus24-turbo-q5_0-vs-nemotron",
+  "runner_sha256": "a1887fb11604c6c35694c667d00175c8e66a1b051485e17605063521380898c7",
+  "kit_manifest_sha256": "e6e64324bd71b488355aaa2624f81e500758e4489c8cae57f9fca13546a9a8f3",
+  "ffmpeg_version": "8.0.1-3ubuntu2",
+  "pt-BR": {
+    "clips": 25,
+    "wav_set_sha256": "5b216cb5693124ae5a7e42735cc43bdef09f875adaee4357a4bfd5b89e440f59",
+    "reference_words": 565,
+    "common_final_turns": 57,
+    "boundary_mismatches": 0,
+    "whisper": {
+      "backend": "cuda",
+      "errors": 31,
+      "wer_percent": 5.49,
+      "empty_clips": 0,
+      "discards": 1,
+      "finals": 58,
+      "vad_first_text_ms": {
+        "n": 58,
+        "p50": 452,
+        "p95": 528
+      },
+      "vad_first_final_ms": {
+        "n": 58,
+        "p50": 473,
+        "p95": 562
+      },
+      "gaps": 0,
+      "missed_turns": 0,
+      "duplicate_finals": 0
+    },
+    "nemotron": {
+      "backend": "cuda",
+      "errors": 63,
+      "wer_percent": 11.15,
+      "empty_clips": 0,
+      "discards": 2,
+      "finals": 57,
+      "vad_first_text_ms": {
+        "n": 57,
+        "p50": 879,
+        "p95": 1167
+      },
+      "vad_first_final_ms": {
+        "n": 57,
+        "p50": 445,
+        "p95": 549
+      },
+      "gaps": 0,
+      "missed_turns": 1,
+      "duplicate_finals": 0
+    }
+  },
+  "en-US": {
+    "clips": 25,
+    "wav_set_sha256": "b7af6ee88a70f700a6a969b286275ca29dce798834ed55d6daec0f106908888f",
+    "reference_words": 500,
+    "common_final_turns": 32,
+    "boundary_mismatches": 0,
+    "whisper": {
+      "backend": "cuda",
+      "errors": 26,
+      "wer_percent": 5.2,
+      "empty_clips": 0,
+      "discards": 5,
+      "finals": 32,
+      "vad_first_text_ms": {
+        "n": 32,
+        "p50": 446,
+        "p95": 485
+      },
+      "vad_first_final_ms": {
+        "n": 32,
+        "p50": 492,
+        "p95": 594
+      },
+      "gaps": 0,
+      "missed_turns": 0,
+      "duplicate_finals": 0
+    },
+    "nemotron": {
+      "backend": "cuda",
+      "errors": 45,
+      "wer_percent": 9.0,
+      "empty_clips": 0,
+      "discards": 5,
+      "finals": 32,
+      "vad_first_text_ms": {
+        "n": 32,
+        "p50": 701,
+        "p95": 1057
+      },
+      "vad_first_final_ms": {
+        "n": 32,
+        "p50": 414,
+        "p95": 490
+      },
+      "gaps": 0,
+      "missed_turns": 0,
+      "duplicate_finals": 0
+    }
+  },
+  "engine_sha256": "b8aeee670511de482f4c94d97a0199c1aaab24a986d4ff8b347d507a49cae8d7",
+  "native_manifest_sha256": "c63d27a53b1c838366d633dc7c7ff05d76d00988607c6f11e57d6ce2ed82f021",
+  "nemotron_asr_manifest_sha256": "30d16638b1c82b8127a95846dd641eb49dc04195e2ac854e6166afe44b7cd110",
+  "nemotron_vad_manifest_sha256": "e4da2a34e34cd9dae30a3553e0c0527c8cd5ba13b12c3b84edf15984b0783f41"
+}
