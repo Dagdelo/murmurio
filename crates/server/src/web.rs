@@ -16,7 +16,7 @@ use axum::{
         sse::{Event, KeepAlive, Sse},
     },
 };
-use murmurio_protocol::Settings;
+use murmurio_protocol::{Glossary, Settings};
 use murmurio_store::Selection;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
@@ -335,6 +335,13 @@ struct Change {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct GlossaryChange {
+    version: u64,
+    glossary: Glossary,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FormatChange {
     previous: CopyFormat,
     format: CopyFormat,
@@ -432,6 +439,21 @@ impl Request {
             (Method::POST, ["metrics", "query"]) => {
                 let bins = checked(core.store.metrics(&self.parse()?))?;
                 json!({"bins":bins,"privacy":privacy})
+            }
+            (Method::GET, ["glossary"]) => {
+                if !core.paused() {
+                    return Err(STALE);
+                }
+                json!({"version":core.policy.version, "glossary":core.policy.glossary})
+            }
+            (Method::PUT, ["glossary"]) => {
+                let mut change: GlossaryChange = self.parse()?;
+                if !core.paused() || change.version != core.policy.version {
+                    return Err(STALE);
+                }
+                change.glossary.normalize().map_err(|_| BAD)?;
+                core.set_glossary(change.glossary).map_err(|_| BUSY)?;
+                core.state().map_err(|_| BUSY)?
             }
             (Method::GET, ["copy-format"]) => json!(core.policy.copy_format),
             (Method::PUT, ["copy-format"]) => {

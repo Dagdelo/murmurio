@@ -7,7 +7,8 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, ensure};
 use murmurio_protocol::{
-    Backend, Envelope, Fault, Instruction, MAX_STREAMS, Model, Report, Settings, Source, SourceKind,
+    Backend, Envelope, Fault, Glossary, Instruction, Language, MAX_STREAMS, Model, Report,
+    Settings, Source, SourceKind,
 };
 use murmurio_store::{Metric, Profile, Sample, Selection, SourceClass, Store, Turn, TurnInput};
 use murmurio_supervisor::{Command, Event};
@@ -224,10 +225,16 @@ impl Core {
             .filter(|(index, _)| lease.is_some_and(|l| l.slots[*index].is_some()))
             .map(|(_, s)| &s.id)
             .collect();
+        let glossary = &self.policy.glossary;
         Ok(json!({
             "epoch":self.epoch,"version":self.policy.version,"status":status,"reason":self.reason,
             "settings":self.policy.settings,"available":self.available,"active":active,
             "nemotron":self.nemotron,
+            "glossary": {
+                "enabled":glossary.enabled,"en":glossary.en.len(),"pt":glossary.pt.len(),
+                "whisper_en":glossary.whisper_terms(Language::En).len(),
+                "whisper_pt":glossary.whisper_terms(Language::Pt).len()
+            },
             "retained_audio_days":self.policy.retained_audio_days,
             "store":self.store.state()?,"rows":rows,"previews":previews,
             "backend":lease.and_then(|l|l.backend),"adapter":lease.and_then(|l|l.adapter.as_ref())
@@ -381,6 +388,25 @@ impl Core {
         Ok(())
     }
 
+    pub fn set_glossary(&mut self, glossary: Glossary) -> Result<()> {
+        ensure!(self.paused(), "pause before editing the glossary");
+        let mut policy = self.policy.clone();
+        policy.glossary = glossary;
+        self.save_paused(policy)?;
+        self.notify();
+        Ok(())
+    }
+
+    fn save_paused(&mut self, mut policy: Policy) -> Result<()> {
+        policy.version += 1;
+        policy.save(&self.control)?;
+        self.policy = policy;
+        // A full command queue must not report a committed edit as failed or allow an early resume.
+        self.pause_pending = Some(Pause::Reconcile);
+        self.try_pause();
+        Ok(())
+    }
+
     pub fn configure(&mut self, settings: Settings) -> Result<()> {
         ensure!(self.paused(), "pause before changing sources");
         settings.validate()?;
@@ -402,10 +428,7 @@ impl Core {
             policy.retained_audio_days = settings.audio_days;
         }
         policy.settings = settings;
-        policy.version += 1;
-        policy.save(&self.control)?;
-        self.policy = policy;
-        self.command(Command::Reconciled(self.policy.version))?;
+        self.save_paused(policy)?;
         self.maintain(true)?;
         self.notify();
         Ok(())
