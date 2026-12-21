@@ -1,6 +1,7 @@
 //! Browser requests and engine events share one ordered writer. No database handle
 //! or prepared clipboard text is held across an async yield in the web server.
 use crate::{
+    clipboard::CopyFormat,
     core::{Core, Deletion, Notice, Playback},
     random_id,
 };
@@ -334,6 +335,13 @@ struct Change {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct FormatChange {
+    previous: CopyFormat,
+    format: CopyFormat,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Control {
     action: String,
     version: u64,
@@ -425,9 +433,25 @@ impl Request {
                 let bins = checked(core.store.metrics(&self.parse()?))?;
                 json!({"bins":bins,"privacy":privacy})
             }
-            (Method::POST, ["copy"]) => {
-                checked(core.copies.prepare(&mut core.store, login, self.parse()?))?
+            (Method::GET, ["copy-format"]) => json!(core.policy.copy_format),
+            (Method::PUT, ["copy-format"]) => {
+                let FormatChange {
+                    previous,
+                    mut format,
+                } = self.parse()?;
+                if previous != core.policy.copy_format {
+                    return Err(STALE);
+                }
+                format.normalize().map_err(|_| BAD)?;
+                core.set_copy_format(format).map_err(|_| BUSY)?;
+                json!(core.policy.copy_format)
             }
+            (Method::POST, ["copy"]) => checked(core.copies.prepare(
+                &mut core.store,
+                login,
+                self.parse()?,
+                &core.policy.copy_format,
+            ))?,
             (Method::POST, ["copy", id, "part"]) => {
                 checked(core.copies.part(&core.store, login, id, self.parse()?))?
             }

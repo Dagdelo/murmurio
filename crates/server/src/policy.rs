@@ -1,3 +1,4 @@
+use crate::clipboard::CopyFormat;
 use anyhow::{Result, ensure};
 use murmurio_protocol::Settings;
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,8 @@ use std::{fs, io::Write, path::Path};
 pub struct Policy {
     pub version: u64,
     pub settings: Settings,
+    #[serde(default, skip_serializing_if = "CopyFormat::is_default")]
+    pub copy_format: CopyFormat,
     pub listening: bool,
     // Disabling new clips never silently purges previously recorded speech.
     pub retained_audio_days: u32,
@@ -22,6 +25,7 @@ impl Policy {
             let policy = Self {
                 version: 1,
                 settings: Settings::default(),
+                copy_format: CopyFormat::default(),
                 listening: false,
                 retained_audio_days: 30,
                 store_generation: generation,
@@ -39,6 +43,7 @@ impl Policy {
             "invalid policy state"
         );
         policy.settings.validate()?;
+        policy.copy_format.normalize()?;
         // A failed restrictive write must never become an implicit start after reboot.
         if directory.join("pause.pending").try_exists()? {
             policy.listening = false;
@@ -110,6 +115,19 @@ fn replace(temp: &Path, dest: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_copy_format_preserves_legacy_policies() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        Policy::open(tmp.path(), "store".into())?;
+        let bytes = fs::read(tmp.path().join("policy.json"))?;
+        let legacy: serde_json::Value = serde_json::from_slice(&bytes)?;
+        assert!(legacy.get("copy_format").is_none());
+        let policy = Policy::open(tmp.path(), "store".into())?;
+        assert!(policy.copy_format.is_default());
+        Ok(())
+    }
+
     #[test]
     fn startup_cannot_override_a_failed_stop() -> Result<()> {
         let tmp = tempfile::tempdir()?;

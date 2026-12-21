@@ -1,4 +1,10 @@
-use crate::{access::Access, clipboard::Copies, now_ms, policy::Policy, random_id};
+use crate::{
+    access::Access,
+    clipboard::{Copies, CopyFormat},
+    now_ms,
+    policy::Policy,
+    random_id,
+};
 use anyhow::{Context, Result, anyhow, ensure};
 use murmurio_protocol::{
     Backend, Envelope, Fault, Instruction, MAX_STREAMS, Model, Report, Settings, Source, SourceKind,
@@ -353,6 +359,14 @@ impl Core {
             self.pause()?;
             return Err(error);
         }
+        Ok(())
+    }
+
+    pub fn set_copy_format(&mut self, format: CopyFormat) -> Result<()> {
+        let mut policy = self.policy.clone();
+        policy.copy_format = format;
+        policy.save(&self.control)?;
+        self.policy = policy;
         Ok(())
     }
 
