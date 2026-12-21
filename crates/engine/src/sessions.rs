@@ -17,8 +17,17 @@ pub struct App {
 /// Session-owning processes on every active render device, minus pid 0 and this process.
 /// The caller must have initialised COM on this thread.
 pub fn session_pids() -> Result<HashSet<u32>> {
+    discover(false)
+}
+
+pub fn individual_pids() -> Result<HashSet<u32>> {
+    discover(true)
+}
+
+fn discover(individual_only: bool) -> Result<HashSet<u32>> {
     let me = std::process::id();
     let mut pids = HashSet::new();
+    let mut shared = HashSet::new();
     unsafe {
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let devices = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
@@ -31,13 +40,23 @@ pub fn session_pids() -> Result<HashSet<u32>> {
                 if ctl2.GetState()? == AudioSessionStateExpired {
                     continue;
                 }
-                let pid = ctl2.GetProcessId().unwrap_or(0);
+                // The generated Result<u32> hides AUDCLNT_S_NO_SINGLE_PROCESS.
+                let mut pid = 0;
+                let status = (ctl2.vtable().GetProcessId)(ctl2.as_raw(), &mut pid);
+                if status.is_err() {
+                    continue;
+                }
+                if individual_only && status.0 != 0 {
+                    shared.insert(pid);
+                    continue;
+                }
                 if pid != 0 && pid != me {
                     pids.insert(pid);
                 }
             }
         }
     }
+    pids.retain(|pid| !shared.contains(pid));
     Ok(pids)
 }
 
@@ -77,7 +96,7 @@ fn created_at(pid: u32) -> Option<u64> {
         let (mut c, mut x, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
         let ok = GetProcessTimes(h, &mut c, &mut x, &mut k, &mut u).is_ok();
         let _ = CloseHandle(h);
-        ok.then(|| ((c.dwHighDateTime as u64) << 32) | c.dwLowDateTime as u64)
+        ok.then_some(((c.dwHighDateTime as u64) << 32) | c.dwLowDateTime as u64)
     }
 }
 
@@ -119,6 +138,27 @@ fn has_ancestor_in(pid: u32, set: &HashSet<u32>, table: &HashMap<u32, Proc>) -> 
     false
 }
 
+/// In supervised capture, a possible selected ancestor covers its entire tree.
+/// An unavailable creation time cannot disprove overlap. A newer PID can.
+pub fn disjoint_roots(pids: &HashSet<u32>, table: &HashMap<u32, Proc>) -> Vec<u32> {
+    pids.iter().copied().filter(|pid| {
+        let mut current = *pid;
+        for _ in 0..64 {
+            let Some(child) = table.get(&current) else { return false };
+            if child.parent == 0 { return true; }
+            let Some(parent) = table.get(&child.parent) else {
+                return !pids.contains(&child.parent);
+            };
+            if let (Some(p), Some(c)) = (parent.created, child.created) && p > c {
+                return true;
+            }
+            if pids.contains(&child.parent) { return false; }
+            current = child.parent;
+        }
+        false
+    }).collect()
+}
+
 /// COM on the calling thread (multithreaded) until the guard drops. Keep it declared before any COM object.
 /// The pointer marker keeps it on its thread, where COM has to be released.
 pub struct ComGuard(std::marker::PhantomData<*const ()>);
@@ -140,6 +180,25 @@ mod tests {
 
     fn p(parent: u32, exe: &str, created: Option<u64>) -> Proc {
         Proc { parent, exe: exe.into(), created }
+    }
+
+    #[test]
+    fn supervised_selection_cannot_open_an_ambiguous_descendant_twice() {
+        let mut table: HashMap<u32, Proc> = [
+            (10,p(0,"parent",Some(5))),
+            (20,p(10,"child",Some(5))),
+            (30,p(20,"intermediate",None)),
+            (40,p(30,"audio",Some(8))),
+            (50,p(10,"unrelated",Some(1))),
+        ].into();
+        let mut roots=disjoint_roots(&[10,20,40,50].into(),&table);
+        roots.sort_unstable();
+        assert_eq!(roots,[10,50]);
+        assert_eq!(disjoint_roots(&[40].into(),&table),[40]);
+        table.get_mut(&10).unwrap().created=Some(9);
+        let mut roots=disjoint_roots(&[10,20].into(),&table);
+        roots.sort_unstable();
+        assert_eq!(roots,[10,20]);
     }
 
     #[test]

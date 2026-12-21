@@ -1,10 +1,8 @@
-//! MurmurIO engine. For now two commands that prove the parts on this PC: `capture-test` and `transcribe`.
+//! MurmurIO session process and the original file and capture diagnostics.
 #[cfg(windows)]
-mod capture;
+use murmurio_engine::{capture, sessions};
 #[cfg(windows)]
 mod decode;
-#[cfg(windows)]
-mod sessions;
 #[cfg(any(windows, test))]
 mod words;
 
@@ -12,6 +10,31 @@ mod words;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
+        #[cfg(feature = "service")]
+        Some("--observe-chrome") if args.len() == 2 => {
+            if murmurio_engine::attribution::observe_once().is_err() {
+                std::process::exit(1);
+            }
+        }
+        #[cfg(feature = "service")]
+        Some("--supervised") if args.len() == 2 => {
+            if murmurio_engine::listener::run().is_err() {
+                std::process::exit(1);
+            }
+        }
+        #[cfg(feature = "service")]
+        Some("--list-sources") if args.len() == 2 => {
+            if murmurio_engine::listener::list_sources().is_err() {
+                std::process::exit(1);
+            }
+        }
+        #[cfg(feature = "service")]
+        Some("replay") => {
+            if let Err(error) = murmurio_engine::native::replay(&args[2..]) {
+                eprintln!("replay failed: {error:#}");
+                std::process::exit(1);
+            }
+        }
         Some("capture-test") => {
             if let Err(e) = capture_test(&args[2..]) {
                 eprintln!("capture-test failed: {e}");
@@ -27,6 +50,8 @@ fn main() {
         _ => {
             eprintln!("usage: murmurio-engine capture-test [seconds] [--wav DIR]");
             eprintln!("       murmurio-engine transcribe WAV --model FILE [--lang pt|en] [--cpu] [--repeat N]");
+            #[cfg(feature = "service")]
+            eprintln!("       murmurio-engine replay ROOT WAV [--cpu] [--small] [--pt]");
             std::process::exit(2);
         }
     }

@@ -57,6 +57,15 @@ pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 /// Captures until `stop` is set, handing every batch of samples read after an event to `sink`. A sink error stops
 /// the capture and is returned. Runs on its own thread.
 pub fn run(target: Target, stop: Arc<AtomicBool>, mut sink: impl FnMut(&[f32]) -> Res<()>) -> Res<Stats> {
+    run_timed(target, stop, || true, |samples, _, _| sink(samples))
+}
+
+pub fn run_timed(
+    target: Target,
+    stop: Arc<AtomicBool>,
+    allowed: impl Fn() -> bool,
+    mut sink: impl FnMut(&[f32], Option<u64>, bool) -> Res<()>,
+) -> Res<Stats> {
     let _com = crate::sessions::init_com()?;
     let format = WaveFormat::new(32, 32, SampleType::Float, RATE, 1, None);
     let mut client = match target {
@@ -68,6 +77,9 @@ pub fn run(target: Target, stop: Arc<AtomicBool>, mut sink: impl FnMut(&[f32]) -
     client.initialize_client(&format, Direction::Capture, mode, None)?;
     let event = client.set_get_eventhandle()?;
     let capture = client.get_audiocaptureclient()?;
+    if stop.load(Ordering::Acquire) || !allowed() {
+        return Err("capture authorization expired".into());
+    }
     client.start_stream()?;
     let started = Instant::now();
 
@@ -76,7 +88,7 @@ pub fn run(target: Target, stop: Arc<AtomicBool>, mut sink: impl FnMut(&[f32]) -
     let mut samples: Vec<f32> = Vec::new();
     let mut next_ts: Option<u64> = None;
     let mut last_data = started;
-    while !stop.load(Ordering::Relaxed) {
+    while !stop.load(Ordering::Acquire) && allowed() {
         // Loopback keeps delivering (silent) packets while the app is quiet, as measured on 2026-12-18; the timeout
         // only lets us notice `stop` if the device stops delivering.
         // wasapi's own wait reports a failed wait as a timeout.
@@ -88,10 +100,16 @@ pub fn run(target: Target, stop: Arc<AtomicBool>, mut sink: impl FnMut(&[f32]) -
             }
             _ => return Err(std::io::Error::last_os_error().into()),
         }
-        while capture.get_next_packet_size()?.unwrap_or(0) > 0 {
+        let mut first_timestamp = None;
+        let mut gap = false;
+        while !stop.load(Ordering::Acquire) && allowed() && capture.get_next_packet_size()?.unwrap_or(0) > 0 {
             let before = bytes.len();
             let info = capture.read_from_device_to_deque(&mut bytes)?;
             let frames = ((bytes.len() - before) / 4) as u64;
+            if before == 0 && !info.flags.timestamp_error {
+                first_timestamp = Some(info.timestamp);
+            }
+            gap |= info.flags.data_discontinuity && stats.packets > 0;
             stats.packets += 1;
             stats.silent_packets += info.flags.silent as u64;
             stats.discontinuities += info.flags.data_discontinuity as u64;
@@ -102,9 +120,10 @@ pub fn run(target: Target, stop: Arc<AtomicBool>, mut sink: impl FnMut(&[f32]) -
             }
             // `index` counts device-rate frames, not converted ones, so gaps are measured in time.
             if let Some(expected) = next_ts {
-                let gap = info.timestamp.saturating_sub(expected);
-                if gap > GAP_THRESHOLD_HNS {
-                    stats.gap_hns += gap;
+                let missing = info.timestamp.saturating_sub(expected);
+                if missing > GAP_THRESHOLD_HNS {
+                    stats.gap_hns += missing;
+                    gap = true;
                 }
             }
             next_ts = Some(info.timestamp + frames * 10_000_000 / RATE as u64);
@@ -117,14 +136,17 @@ pub fn run(target: Target, stop: Arc<AtomicBool>, mut sink: impl FnMut(&[f32]) -
         stats.longest_wait = stats.longest_wait.max(now - last_data);
         last_data = now;
         samples.clear();
-        let raw: Vec<u8> = bytes.drain(..whole).collect();
-        samples.extend(raw.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])));
+        let raw = &bytes.make_contiguous()[..whole];
+        samples.extend(raw.as_chunks::<4>().0.iter().map(|&b| f32::from_le_bytes(b)));
+        bytes.drain(..whole);
         for &s in &samples {
             stats.peak = stats.peak.max(s.abs());
             stats.sum_sq += (s as f64) * (s as f64);
         }
         stats.frames += samples.len() as u64;
-        sink(&samples)?;
+        if allowed() && !stop.load(Ordering::Acquire) {
+            sink(&samples, first_timestamp, gap)?;
+        }
     }
     stats.elapsed = started.elapsed();
     // A stall right before stop shows up here rather than between two reads.
