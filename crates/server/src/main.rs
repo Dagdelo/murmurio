@@ -4,6 +4,8 @@ mod access;
 mod browser_test;
 mod clipboard;
 mod core;
+#[cfg(all(windows, feature = "local"))]
+mod local;
 mod policy;
 mod resources;
 #[cfg(test)]
@@ -34,7 +36,27 @@ fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
+fn local_mode() -> bool {
+    cfg!(all(windows, feature = "local"))
+        && match std::env::args_os().nth(1) {
+            Some(arg) => arg == "--local",
+            None => std::env::current_exe().is_ok_and(|path| path.ends_with("MurmurIO Test.exe")),
+        }
+}
+
 fn main() -> std::io::Result<()> {
+    #[cfg(all(windows, feature = "local"))]
+    {
+        if std::env::args_os()
+            .nth(1)
+            .is_some_and(|arg| arg == "--observe-chrome")
+        {
+            return murmurio_engine::attribution::observe_once().map_err(std::io::Error::other);
+        }
+        if local_mode() {
+            return local::run().map_err(std::io::Error::other);
+        }
+    }
     murmurio_supervisor::dispatch(|service| {
         run(service).map_err(|_| std::io::Error::other("service startup or storage failure"))
     })

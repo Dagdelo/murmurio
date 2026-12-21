@@ -704,6 +704,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "hyper-util",
+ "murmurio-engine",
  "murmurio-protocol",
  "murmurio-store",
  "murmurio-supervisor",

@@ -201,6 +201,10 @@ fn static_asset(path: &str) -> Option<Response> {
         ),
         _ => return None,
     };
+    if matches!(path, "/" | "/index.html") && crate::local_mode() {
+        let html = body.replacen("<body>", "<body data-local-test>", 1);
+        return Some(([("content-type", mime)], html).into_response());
+    }
     Some(([("content-type", mime)], body).into_response())
 }
 
@@ -383,6 +387,9 @@ impl Request {
             (Method::GET, ["sources"]) => json!({"sources":core.available,"privacy":privacy}),
             (Method::PUT, ["settings"]) => {
                 let change: Change = self.parse()?;
+                if crate::local_mode() && change.settings.lock_capture {
+                    return Err(BAD);
+                }
                 if change.version != core.policy.version {
                     return Err(STALE);
                 }

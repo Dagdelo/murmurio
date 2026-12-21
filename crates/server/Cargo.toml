@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+local = ["dep:murmurio-engine", "dep:tempfile", "murmurio-supervisor/local"]
+
 [dependencies]
 anyhow = "1"
 axum = "0.8"
@@ -23,6 +26,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "macros","sync","
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 
 [target.'cfg(windows)'.dependencies]
+murmurio-engine = { path = "../engine", default-features = false, features = ["service"], optional = true }
+tempfile = { version = "3", optional = true }
 windows-sys = { version = "0.61", features = [
     "Win32_Networking_WinSock", "Win32_Storage_FileSystem", "Win32_Foundation",
     "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_SystemInformation",
