@@ -1,6 +1,6 @@
 # MurmurIO for Windows 11
 
-**Proposed 21 December 2026. Awaiting owner approval.** The current code captures audio and transcribes WAV files. This plan covers the work needed to leave MurmurIO running for days and use it from a local browser.
+**Implementation approved 21 December 2026.** This document records the reviewed design. See the [development build and checks](../../README.md) for delivered behavior and installation requirements.
 
 ## Recommendation
 
@@ -10,7 +10,7 @@ MurmurIO and Tet-a-tet are independent products. Share reviewed code, fixtures a
 
 The reference English run produced first text in 473 ms median and 605 ms p95. It exercised one playback source. The first engineering question is whether the same engine can preserve timing, accuracy and source separation on this machine with the mic and an app speaking together.
 
-## What to approve
+## Baseline choices
 
 | Decision | Proposed starting point | Consequence |
 |---|---|---|
@@ -21,7 +21,7 @@ The reference English run produced first text in 473 ms median and 605 ms p95. I
 | Local access | Pair through the tray. Plan for a browser-trusted, installation-specific HTTPS certificate, service-owned files and Windows ACLs, with no additional application encryption for the local store. | Verify local certificate trust and cleanup before installation. Admin access and compromise of the owner session remain outside this protection. |
 | Archive | Keep R2 off until the owner selects content, retention, protection and a dedicated bucket. | Local expiry is permanent. The proposed archive covers loss of D while the control ledger on C survives. |
 
-The owner can approve the baseline and amend any row. Optional features can qualify independently. No other project needs to change for MurmurIO to ship.
+The owner approved starting the baseline. Optional features can qualify independently. Each project controls its own releases.
 
 ## Reading order
 
