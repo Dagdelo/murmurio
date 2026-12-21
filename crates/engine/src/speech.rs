@@ -27,6 +27,10 @@ pub struct Gate {
 }
 
 impl Gate {
+    pub fn enough_voice(&self) -> bool {
+        self.voiced >= 200 * MS
+    }
+
     pub fn last_speech(&self) -> Option<u64> {
         self.open.map(|s| s.end)
     }
@@ -39,10 +43,10 @@ impl Gate {
 
     fn finish(&mut self, events: &mut Vec<Boundary>) {
         if let Some(turn) = self.open.take() {
-            events.push(if self.voiced < 200 * MS {
-                Boundary::Discard
-            } else {
+            events.push(if self.enough_voice() {
                 Boundary::End(turn)
+            } else {
+                Boundary::Discard
             });
         }
     }
