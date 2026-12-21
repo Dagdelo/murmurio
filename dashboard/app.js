@@ -164,7 +164,8 @@ async function connect(code) {
       clear('The service restarted. Pair again.', true)
       return
     }
-    if (next.store.mutation !== state.store.mutation && $('#clipboard').open) {
+    if (next.store.mutation !== state.store.mutation && copying && !copying.signal.aborted) {
+      copying.abort()
       $('#clipboard').close()
       notice('A transcript changed. Prepare a fresh copy to include the correction.')
     }
@@ -368,6 +369,9 @@ async function connect(code) {
   }
 
   let copying
+  document.addEventListener('copy', () => {
+    if (!$('#clipboard')?.open) copying?.abort()
+  }, { signal })
   function copy(scope, title, fields = {}, immediate = false) {
     copying?.abort()
     const pending = copying = new AbortController()
@@ -382,15 +386,14 @@ async function connect(code) {
     write.disabled = true
     write.textContent = 'Copy'
     const options = { signal: pending.signal }
-    function reset() {
-      pending.abort()
+    pending.signal.addEventListener('abort', () => {
       text.value = ''
       write.onclick = null
-    }
+    }, { once: true })
     function preview() {
       if (!dialog.open) dialog.showModal()
     }
-    dialog.onclose = reset
+    dialog.onclose = () => pending.abort()
     if (!immediate) preview()
     run(async () => {
       const plan = await api('/copy', { scope, ...fields, offset_minutes: -new Date().getTimezoneOffset() }, options)
@@ -460,7 +463,7 @@ async function connect(code) {
             write.focus()
           } else {
             if (dialog.open) dialog.close()
-            else reset()
+            else pending.abort()
             notice('Copied ' + count + '.')
           }
         } else {
