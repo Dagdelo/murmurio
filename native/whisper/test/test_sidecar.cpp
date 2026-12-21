@@ -373,6 +373,29 @@ stt::Writer identity(uint8_t source, uint64_t id, const std::string& lang) {
 	return w;
 }
 
+void test_vad_only(const std::string& vad) {
+	Capture cap;
+	Frame out;
+	stt::Session session("--vad-only", vad, "pinned", true, [&](uint8_t t, const std::vector<uint8_t>& p) { cap.push(t, p); });
+	session.handle({stt::kLoad, load_payload(1, "en", 3)});
+	CHECK(cap.wait_for(stt::kError, 0, 1, out) && error_code(out) == "bad_request");
+	session.handle({stt::kLoad, load_payload(1, "pt")});
+	CHECK(cap.wait_for(stt::kReady, 0, 10, out));
+	auto open = stream(0, 1);
+	open.u64(base);
+	session.handle({stt::kOpen, open.bytes});
+	CHECK(cap.wait_for(stt::kOpened, 0, 1, out));
+	auto packet = stream(0, 1);
+	packet.u64(0);
+	packet.u64(base);
+	packet.u8(1);
+	packet.bytes.resize(packet.bytes.size() + 1026);
+	session.handle({stt::kVad, packet.bytes});
+	CHECK(cap.wait_for(stt::kVadResult, 0, 1, out));
+	session.handle({stt::kDecode, {}});
+	CHECK(cap.wait_for(stt::kError, 1, 1, out) && error_code(out) == "vad_only");
+}
+
 void test_with_a_model(const std::string& model, const std::string& vad, const std::string& clip) {
 	const char* lang_env = std::getenv("TETATET_STT_LANG");
 	const std::string language = lang_env != nullptr ? lang_env : "en";
@@ -600,6 +623,7 @@ int main() {
 	const char* vad = std::getenv("TETATET_STT_VAD");
 	const char* clip = std::getenv("TETATET_STT_CLIP");
 	if (model != nullptr && vad != nullptr && clip != nullptr) {
+		test_vad_only(vad);
 		test_with_a_model(model, vad, clip);
 	} else {
 		std::fputs("model tests skipped: TETATET_STT_MODEL, TETATET_STT_VAD and TETATET_STT_CLIP are not all set\n", stderr);
