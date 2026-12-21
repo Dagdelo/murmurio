@@ -1,6 +1,8 @@
 # MurmurIO Whisper worker
 
-This Windows x64 process accepts framed PCM on stdin and replies on stdout. It opens one Whisper model and one Silero context per slot. The host owns capture, source permissions, model verification and deadlines. See the [source record and local changes](../../reference/whisper/README.md).
+This Windows x64 process accepts framed PCM on stdin and replies on stdout. It normally opens one Whisper model and one Silero context per slot. The host owns capture, source permissions, model verification and deadlines. See the [source record and local changes](../../reference/whisper/README.md).
+
+`murmurio-stt --vad-only <silero-model>` uses the same speech detector for the [Nemotron test](../../reference/nemotron/README.md). This mode requires a CPU LOAD, reports an empty ASR model digest and rejects decode requests. The ordinary Whisper mode still accepts an initial prompt. An enabled glossary reserves up to 200 UTF-8 bytes for complete terms and separators per language. Preview requests use the remaining space for trailing context. A disabled glossary preserves the original prompts and empty final prompt.
 
 ## Build and replay
 
