@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "provenance": {"release":"v1.5.4","commit":"6927e45b2390cb86af6cc627137ae1019989763f","archive_sha256":"a61fa5a1cb69e43ffb7369e6b0d6d5e92b2317102875f7e6de7c2a2bd70bd488","runner_sha256":"03a4cd2c9dcd004e1c5cc9dba8b9e43353a04728cff0b5417d5bbc6f24757738","inputs_sha256":"a10feff08d5abca280200cb287b012b6aa22c4a1b6139a009acbbdbadcb21181"},
+  "gate": [
+    {"spans":[],"processed":1600,"eof":false,"events":[],"last_speech":null},
+    {"spans":[[1600,4799]],"processed":4799,"eof":false,"events":[["begin",1600]],"last_speech":4799},
+    {"spans":[],"processed":9599,"eof":false,"events":[["discard"]],"last_speech":null},
+    {"spans":[[10000,13200]],"processed":17999,"eof":false,"events":[["begin",10000]],"last_speech":13200},
+    {"spans":[],"processed":18000,"eof":false,"events":[["end",10000,13200]],"last_speech":null},
+    {"spans":[[20000,21000],[25799,28000],[32800,36000]],"processed":36200,"eof":false,"events":[["begin",20000],["end",20000,28000],["begin",32800]],"last_speech":36000},
+    {"spans":[],"processed":36200,"eof":true,"events":[["end",32800,36000]],"last_speech":null},
+    {"spans":[[40000,279998],[279998,280002]],"processed":280002,"eof":false,"events":[["begin",40000],["end",40000,280002],["begin",280002]],"last_speech":280002},
+    {"spans":[[280002,283500]],"processed":283501,"eof":true,"events":[["end",280002,283500]],"last_speech":null},
+    {"spans":[[4294966000,4294972000]],"processed":4294972001,"eof":true,"events":[["begin",4294966000],["end",4294966000,4294972000]],"last_speech":null}
+  ],
+  "agreement": [
+    {"slide_ms":null,"words":[["voce",0,120],["fala",120,240],["bem",240,360]],"text":"voce fala bem","stable":0,"prompt":"","window_ms":0},
+    {"slide_ms":null,"words":[["Você,",0,120],["FALA",120,240],["francês?",240,390]],"text":"Você, FALA francês?","stable":2,"prompt":"Você, FALA","window_ms":240},
+    {"slide_ms":null,"words":[["ruído",119,120],["fala",120,240],["francês",240,390],["sim.",390,520]],"text":"Você, FALA francês sim.","stable":3,"prompt":"Você, FALA francês","window_ms":390},
+    {"slide_ms":520,"words":[["SIM!",400,520],["日本語",525,670],["café",670,820]],"text":"Você, FALA francês sim. 日本語 café","stable":4,"prompt":"Você, FALA francês sim.","window_ms":520},
+    {"slide_ms":null,"words":[["日本語",525,670],["Café!",670,820],["🎧",820,940]],"text":"Você, FALA francês sim. 日本語 Café! 🎧","stable":6,"prompt":"Você, FALA francês sim. 日本語 Café!","window_ms":820},
+    {"slide_ms":940,"words":[["Esta",6000,6100],["frase",6100,6200],["tem",6200,6300],["palavras",6300,6400],["suficientes",6400,6600],["para",6600,6700],["testar",6700,6800],["a",6800,6900],["janela",6900,7000],["móvel",7000,7100],["e",7100,7200],["o",7200,7300],["limite",7300,7400],["de",7400,7500],["duzentos",7500,7600],["caracteres",7600,7700],["do",7700,7800],["contexto",7800,7900],["enviado",7900,8000],["para",8000,8100],["o",8100,8200],["reconhecedor",8200,8300],["durante",8300,8400],["a",8400,8500],["transcrição",8500,8600],["em",8600,8700],["tempo",8700,8800],["real.",8800,8900]],"text":"Você, FALA francês sim. 日本語 Café! 🎧 Esta frase tem palavras suficientes para testar a janela móvel e o limite de duzentos caracteres do contexto enviado para o reconhecedor durante a transcrição em tempo real.","stable":7,"prompt":"Você, FALA francês sim. 日本語 Café! 🎧","window_ms":940},
+    {"slide_ms":8900,"words":[],"text":"Você, FALA francês sim. 日本語 Café! 🎧 Esta frase tem palavras suficientes para testar a janela móvel e o limite de duzentos caracteres do contexto enviado para o reconhecedor durante a transcrição em tempo real.","stable":35,"prompt":"rancês sim. 日本語 Café! 🎧 Esta frase tem palavras suficientes para testar a janela móvel e o limite de duzentos caracteres do contexto enviado para o reconhecedor durante a transcrição em tempo real.","window_ms":8900}
+  ],
+  "guard": [
+    {"text":"só silêncio","no_speech":0.1,"vad":false,"verdict":"emptyVad"},
+    {"text":"yes","no_speech":0.6,"vad":true,"verdict":"ok"},
+    {"text":"yes","no_speech":0.6001,"vad":true,"verdict":"noSpeech"},
+    {"text":"Legendas pela comunidade Amara.org. Obrigado por assistir!","no_speech":0.2,"vad":true,"verdict":"knownPhrase"},
+    {"text":"INSCREVA-SE NO CANAL","no_speech":0.2,"vad":true,"verdict":"knownPhrase"},
+    {"text":"Obrigado por assistir ao nosso teste.","no_speech":0.1,"vad":true,"verdict":"ok"},
+    {"text":"sim sim sim sim sim sim sim","no_speech":0,"vad":true,"verdict":"ok"},
+    {"text":"já vai já vai já vai já vai já vai já vai já vai já vai","no_speech":0,"vad":true,"verdict":"repetition"},
+    {"text":"one two three four one two three four one two three four one two three four one two three four one two three four one two three four one two three four","no_speech":0.1,"vad":true,"verdict":"repetition"}
+  ],
+  "scheduler": [
+    {"op":"enqueue","source":"mic","kind":"interim","id":1,"result":null,"queued":[],"running":null,"depth":1},
+    {"op":"enqueue","source":"mic","kind":"interim","id":2,"result":1,"queued":[],"running":null,"depth":1},
+    {"op":"enqueue","source":"app","kind":"final","id":3,"result":null,"queued":[],"running":null,"depth":2},
+    {"op":"enqueue","source":"mic","kind":"final","id":4,"result":null,"queued":[],"running":null,"depth":3},
+    {"op":"next","result":3,"queued":[],"running":3,"depth":3},
+    {"op":"next","result":null,"queued":[],"running":3,"depth":3},
+    {"op":"complete","id":99,"result":null,"queued":[],"running":3,"depth":3},
+    {"op":"complete","id":3,"result":3,"queued":[],"running":null,"depth":2},
+    {"op":"next","result":4,"queued":[],"running":4,"depth":2},
+    {"op":"complete","id":4,"result":4,"queued":[],"running":null,"depth":1},
+    {"op":"next","result":2,"queued":[],"running":2,"depth":1},
+    {"op":"enqueue","source":"mic","kind":"interim","id":5,"result":null,"queued":[],"running":2,"depth":2},
+    {"op":"enqueue","source":"app","kind":"interim","id":6,"result":null,"queued":[],"running":2,"depth":3},
+    {"op":"complete","id":2,"result":2,"queued":[],"running":null,"depth":2},
+    {"op":"next","result":6,"queued":[],"running":6,"depth":2},
+    {"op":"enqueue","source":"app","kind":"final","id":7,"result":null,"queued":[],"running":6,"depth":3},
+    {"op":"cancel","source":"app","result":6,"queued":[7],"running":6,"depth":2},
+    {"op":"next","result":null,"queued":[],"running":6,"depth":2},
+    {"op":"complete","id":6,"result":6,"queued":[],"running":null,"depth":1},
+    {"op":"next","result":5,"queued":[],"running":5,"depth":1},
+    {"op":"cancel","source":"mic","result":5,"queued":[],"running":5,"depth":1},
+    {"op":"complete","id":5,"result":5,"queued":[],"running":null,"depth":0},
+    {"op":"next","result":null,"queued":[],"running":null,"depth":0}
+  ],
+  "timing": [
+    {"first":true,"cost_ms":450,"speaking":3,"gap_ms":350},
+    {"first":false,"cost_ms":90,"speaking":1,"gap_ms":350},
+    {"first":false,"cost_ms":100,"speaking":2,"gap_ms":400},
+    {"first":false,"cost_ms":450,"speaking":3,"gap_ms":2700}
+  ]
+}
