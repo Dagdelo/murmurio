@@ -2,7 +2,25 @@
 
 MurmurIO transcribes a microphone and selected Windows application trees locally in Portuguese or English. The Windows service owns policy, records and a loopback HTTPS dashboard. An interactive tray agent supervises capture and the native Whisper worker. Each installation has its own models and data. The browser can close while the engine runs.
 
-**Development build.** The code and offline workflows are available for testing. Installed-account, reboot and 24/96-hour checks are still pending. This repository contains source and synthetic tests. Keep recordings, databases, certificates and downloaded weights outside the checkout.
+**Development build.** The foreground app supports live testing. Installed-account, reboot and 24/96-hour checks are still pending. This repository contains source and synthetic tests. Keep recordings, databases, certificates and downloaded weights outside the checkout.
+
+## Use MurmurIO Test
+
+1. Double-click **MurmurIO Test** on the Windows desktop. It opens a terminal and a separate Chrome window. The test starts paused and has no tray icon.
+2. Press **Enter** in the terminal. Enter the latest 10-digit code in Chrome within 60 seconds.
+3. Under **Settings**, choose a microphone or a playing app and its language. Choose **Review changes** and **Save settings**, then **Start capture** and confirm.
+4. To stop recording, choose **Pause capture** or type **P** and press **Enter** in the terminal. **Pause updates** only freezes the Live view.
+5. To quit, type **Q** and press **Enter**. Closing the dedicated dashboard or locking Windows also ends the test. The next launch starts paused.
+
+The test stores history and preferences under `%LOCALAPPDATA%\MurmurIO Test\history`. It runs in the signed-in session, uses a temporary local HTTPS certificate and leaves the Windows certificate stores and service registry alone.
+
+## Copy transcripts
+
+Click a finished row in **Live** or **History** to copy it. **Ctrl + click** toggles a row. **Shift + click** selects a range from the last anchor. **Ctrl + Shift + click** adds a range. Use **Ctrl + C** to copy the selected rows or drag to select words. Checkboxes select without copying. The **Open** button in History still opens the passage. Copying individual rows leaves **Copy new** unchanged.
+
+Open **Copy format** from Live, History or Settings while recording or paused. Choose a source, enter a name under **Copy as** and choose **Save format**. Clear the name to restore the original. Aliases follow each source across sessions and only affect copied text.
+
+The default timestamp includes the date, time and UTC offset. Choose **Compact** for `14:06`, **Hidden** to omit the timestamp or **Custom** for a pattern such as `[HH:mm:ss]`. Supported tokens are `YYYY`, `YY`, `MM`, `DD`, `HH`, `mm`, `ss` and `Z`. For example, an alias of `Interview` and a custom timestamp produce `[14:06:31] · Interview · Good morning.`
 
 ## Reproduce the Windows build
 
@@ -19,6 +37,21 @@ scripts/win-cargo.sh build --release --locked --workspace --no-default-features 
 ```
 
 For a CPU-only test worker, use `scripts/whisper.sh cpu` and pass `-NativeRoot D:\murmurio-build\native\v2-cpu\dist` to [package.ps1](scripts/package.ps1). Select Small and CPU for replay. Building the reference sidecar and regenerating the TypeScript fixture are optional. Normal tests consume the checked-in vectors.
+
+### Prepare the desktop shortcut on a fresh workstation
+
+Build the interactive app separately in WSL so the service packaging directory only contains the service build.
+
+```sh
+scripts/win-cargo.sh build --locked --release -p murmurio-service --features local --target-dir target/local
+```
+
+Use Chrome and PowerShell 7.4 or later in their standard Windows installation folders. In PowerShell, supply a development kit and its trusted manifest digest from the package build. The [preparation script](scripts/prepare-local-test.ps1) checks the kit and creates a private test directory and desktop shortcut. It refuses to overwrite either.
+
+```powershell
+Set-Location D:\murmurio-build\repo
+.\scripts\prepare-local-test.ps1 -PackageRoot $kit.PackageRoot -ExpectedSha256 $kit.ManifestSha256
+```
 
 ## Workstation checks
 
