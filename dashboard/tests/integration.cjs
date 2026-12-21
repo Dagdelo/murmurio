@@ -36,6 +36,18 @@ async function test() {
     await page.keyboard.insertText(code)
     await page.keyboard.press('Enter')
     await wait('#status:has-text("Paused")')
+    for (const model of ['nemotron', 'turbo']) {
+      await click('[data-page=settings]')
+      await page.selectOption('#model', model)
+      assert.equal(await page.isDisabled('#device'), model === 'nemotron')
+      assert.equal(await page.inputValue('#device'), 'cuda')
+      await click('#preferences .primary')
+      await wait('#confirm[open]')
+      await click('#approve')
+      await wait('#live:not([hidden])')
+      await wait(model === 'nemotron' ? '#engine:has-text("Nemotron")' : '#engine:has-text("Whisper")')
+      await wait('#status:has-text("Paused")')
+    }
     await click('#control')
     await wait('#confirm[open]')
     assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel')

@@ -47,6 +47,7 @@ fn https_dashboard() -> Result<()> {
     let data = root.join("data");
     fs::create_dir(&data)?;
     let mut core = Core::new(&data, &root, commands)?;
+    core.nemotron = true;
     core.event(session(false))?;
     let sources = vec![Source::microphone()];
     core.event(Event::Sources(serde_json::to_vec(&sources)?))?;
