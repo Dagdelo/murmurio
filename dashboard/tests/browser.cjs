@@ -48,6 +48,8 @@ let failMetrics = false
 let delaySearch = false
 let release
 let ackFailed = false
+let singlePart = false
+let picked
 let playing = false
 function silence() {
   const wav = Buffer.alloc(44 + 16000 * 2 * 3)
@@ -145,6 +147,12 @@ const server = http.createServer(async (req, res) => {
     }))
     return reply({ bins, privacy })
   }
+  if (route === '/copy' && body.scope === 'selected' && singlePart) {
+    picked = body.selected.map(s => s.id)
+    return reply({ id: 'picked', parts: 1, count: picked.length, start_ms: now - 5000, end_ms: now, privacy })
+  }
+  if (route === '/copy/picked/part') return reply({ text: picked.join(', '), privacy })
+  if (route === '/copy/picked/ack') return reply({ complete: true, privacy })
   if (route === '/copy') return reply({
     id: 'job', parts: 2, count: 2, start_ms: now - 10000, end_ms: now, privacy,
     more: body.scope === 'all' && !body.from_seq, from_seq: body.from_seq ?? 1,
@@ -265,6 +273,45 @@ async function test() {
     assert.equal(await page.locator('#lines').getByText('Revisão da entrega.').count(), 0)
     await click('#clearSelected')
     await wait('#lines .text:has-text("Revisão da entrega.")')
+    singlePart = true
+    const cells = page.locator('#lines tr:has(input) .text')
+    const checked = () => page.locator('#lines :checked').evaluateAll(inputs => inputs.map(i => i.value))
+    const copied = () => page.evaluate(() => window.copies.at(-1))
+    await cells.nth(495).click()
+    await wait('#message:has-text("Copied 1 line.")')
+    assert.equal(await copied(), '19996')
+    assert.equal(await page.isVisible('#clipboard'), false)
+    assert.deepEqual(await checked(), ['19996'])
+    await cells.nth(499).click({ modifiers: ['Control'] })
+    assert.deepEqual(await checked(), ['19996', '20000'])
+    await cells.nth(497).click({ modifiers: ['Shift'] })
+    assert.deepEqual(await checked(), ['19998', '19999', '20000'])
+    await cells.nth(498).click({ modifiers: ['Shift'] })
+    assert.deepEqual(await checked(), ['19999', '20000'])
+    await cells.nth(495).click({ modifiers: ['Control'] })
+    await cells.nth(496).click({ modifiers: ['Control', 'Shift'] })
+    assert.deepEqual(await checked(), ['19996', '19997', '19999', '20000'])
+    await cells.nth(495).click({ modifiers: ['Control'] })
+    assert.deepEqual(await checked(), ['19997', '19999', '20000'])
+    assert.equal(await page.evaluate(() => window.copies.length), 3)
+    await page.keyboard.press('Control+c')
+    await wait('#message:has-text("Copied 3 lines.")')
+    assert.deepEqual((await copied()).split(', ').sort(), ['19997', '19999', '20000'])
+    await page.locator('#lines .preview .text').click()
+    const box = await cells.nth(499).boundingBox()
+    await page.mouse.move(box.x + 16, box.y + 22)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 85, box.y + 22, { steps: 8 })
+    await page.mouse.up()
+    assert.ok(await page.evaluate(() => getSelection().toString().length))
+    assert.equal(await page.evaluate(() => window.copies.length), 4)
+    await page.evaluate(() => { getSelection().removeAllRanges(); window.deny = true })
+    await cells.nth(499).click()
+    await wait('#clipboard[open] #feedback:has-text("blocked")')
+    assert.equal(await page.inputValue('#part'), '20000')
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => { window.deny = false })
+    await click('#clearSelected')
     await click('#latest')
     await click('#copyMore')
     await click('#copyAll')
@@ -333,8 +380,19 @@ async function test() {
     await nav('history')
     await wait('#results button')
     await snap('history')
+    const matches = page.locator('#results .text')
+    await matches.nth(0).click()
+    await wait('#message:has-text("Copied 1 line.")')
+    assert.equal(await copied(), '20000')
+    await matches.nth(2).click({ modifiers: ['Shift'] })
+    assert.equal(await page.locator('#results :checked').count(), 3)
+    await page.keyboard.press('Control+c')
+    await wait('#message:has-text("Copied 3 lines.")')
+    assert.equal(await copied(), '20000, 19999, 19998')
     await page.fill('#tab', 'Projeto Azul')
     await wait('#page:has-text("1 line")')
+    assert.equal(await page.locator('#results :checked').count(), 0)
+    assert.equal(await page.isVisible('#copyHistory'), false)
     assert.equal(await page.locator('#results tr').count(), 1)
     await click('#results button')
     await wait('#details:has-text("Projeto Azul")')
