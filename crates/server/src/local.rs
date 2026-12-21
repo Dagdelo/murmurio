@@ -62,6 +62,13 @@ pub fn run() -> Result<()> {
     let mut core = Core::new(&history, &history, tx)
         .context("Cannot open test history. Is another test already running?")?;
     start_paused(&mut core)?;
+    if root.join("nemotron").exists() {
+        println!("Checking optional Nemotron files…");
+        core.nemotron = murmurio_engine::native::verify_nemotron(&root).is_ok();
+        if !core.nemotron {
+            eprintln!("Nemotron files failed verification. Choose Whisper in Settings.");
+        }
+    }
     let hostname = format!("murmurio-{}.localhost", random_id()?);
     let temp = tempfile::Builder::new()
         .prefix("session-")
