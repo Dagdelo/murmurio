@@ -143,6 +143,7 @@ pub enum Profile {
     SmallCuda,
     SmallVulkan,
     SmallCpu,
+    NemotronCuda,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
