@@ -41,6 +41,7 @@ const streams = new Set()
 const acks = []
 const requests = []
 let signedIn = true
+let localTest = false
 let initialRace = 'lock'
 let signOuts = 0
 let playbackWarning = false
@@ -50,6 +51,9 @@ let release
 let ackFailed = false
 let singlePart = false
 let picked
+let format = { timestamp: 'YYYY-MM-DD HH:mm:ss Z', aliases: {} }
+let holdFormat
+let holdPart
 let playing = false
 function silence() {
   const wav = Buffer.alloc(44 + 16000 * 2 * 3)
@@ -77,9 +81,11 @@ const server = http.createServer(async (req, res) => {
   if (Object.hasOwn(assets, req.url)) {
     res.writeHead(200, {
       'Content-Type': assets[req.url] + '; charset=utf-8',
+      'Cache-Control': 'no-store',
       'Content-Security-Policy': "default-src 'self'; media-src blob:; worker-src 'none'; frame-ancestors 'none'",
     })
-    return res.end(fs.readFileSync(path.join(__dirname, '..', req.url === '/' ? 'index.html' : req.url)))
+    const asset = fs.readFileSync(path.join(__dirname, '..', req.url === '/' ? 'index.html' : req.url), 'utf8')
+    return res.end(localTest && req.url === '/' ? asset.replace('<body>', '<body data-local-test>') : asset)
   }
   if (!req.url.startsWith('/api/v1/')) return res.writeHead(404).end()
   const route = req.url.slice(7)
@@ -147,11 +153,22 @@ const server = http.createServer(async (req, res) => {
     }))
     return reply({ bins, privacy })
   }
+  if (route === '/copy-format') {
+    if (req.method === 'PUT') {
+      if (JSON.stringify(body.previous) !== JSON.stringify(format)) return reply({}, 409)
+      if (holdFormat) await holdFormat
+      format = body.format
+    }
+    return reply(format)
+  }
   if (route === '/copy' && body.scope === 'selected' && singlePart) {
     picked = body.selected.map(s => s.id)
     return reply({ id: 'picked', parts: 1, count: picked.length, start_ms: now - 5000, end_ms: now, privacy })
   }
-  if (route === '/copy/picked/part') return reply({ text: picked.join(', '), privacy })
+  if (route === '/copy/picked/part') {
+    if (holdPart) await holdPart
+    return reply({ text: picked.join(', '), privacy })
+  }
   if (route === '/copy/picked/ack') return reply({ complete: true, privacy })
   if (route === '/copy') return reply({
     id: 'job', parts: 2, count: 2, start_ms: now - 10000, end_ms: now, privacy,
@@ -312,7 +329,75 @@ async function test() {
     await page.keyboard.press('Escape')
     await page.evaluate(() => { window.deny = false })
     await click('#clearSelected')
+    let releasePart
+    holdPart = new Promise(resolve => { releasePart = resolve })
+    const delayed = page.waitForRequest(r => r.url().endsWith('/copy/picked/part'))
+    await cells.nth(498).click()
+    await delayed
+    state.store.mutation++
+    publish()
+    await wait('#message:has-text("A transcript changed")')
+    releasePart()
+    holdPart = null
+    assert.equal(await page.evaluate(() => window.copies.length), 4)
+    assert.equal(await page.inputValue('#part'), '')
+    holdPart = new Promise(resolve => { releasePart = resolve })
+    const blocked = page.waitForRequest(r => r.url().endsWith('/copy/picked/part'))
+    const cancelled = page.waitForEvent('requestfailed', r => r.url().endsWith('/copy/picked/part'))
+    await cells.nth(497).click()
+    await blocked
+    await page.evaluate(() => document.dispatchEvent(new ClipboardEvent('copy')))
+    await cancelled
+    releasePart()
+    holdPart = null
+    assert.equal(await page.evaluate(() => window.copies.length), 4)
+    await click('#clearSelected')
     await click('#latest')
+    await click('#live .copyFormat')
+    await wait('#format[open]')
+    await page.selectOption('#aliasSource', 'app1')
+    await page.fill('#alias', 'MY_ALIAS_HERE')
+    await wait('#formatPreview:has-text("2026-12-21 14:06:31 -03:00 · MY_ALIAS_HERE ·")')
+    await page.selectOption('#timestamp', 'HH:mm')
+    assert.equal(await page.innerText('#formatPreview'), '14:06 · MY_ALIAS_HERE · See you tomorrow.')
+    await page.selectOption('#aliasSource', 'mic')
+    await page.fill('#alias', 'João')
+    await page.selectOption('#timestamp', '')
+    assert.equal(await page.innerText('#formatPreview'), 'João · See you tomorrow.')
+    await page.selectOption('#timestamp', 'custom')
+    await page.fill('#mask', 'invalid')
+    assert.ok(await page.locator('#saveFormat').isDisabled())
+    await page.fill('#mask', '[HH:mm:ss]')
+    await page.selectOption('#aliasSource', 'app1')
+    assert.equal(await page.inputValue('#alias'), 'MY_ALIAS_HERE')
+    assert.equal(await page.innerText('#formatPreview'), '[14:06:31] · MY_ALIAS_HERE · See you tomorrow.')
+    await snap('format')
+    let releaseFormat
+    holdFormat = new Promise(resolve => { releaseFormat = resolve })
+    await click('#saveFormat')
+    assert.ok(await page.locator('#copyPreferences').evaluate(form => form.inert))
+    await page.keyboard.press('Escape')
+    assert.ok(await page.isVisible('#format'))
+    releaseFormat()
+    holdFormat = null
+    await wait('#message:has-text("Copy format saved.")')
+    assert.deepEqual(format, { timestamp: '[HH:mm:ss]', aliases: { app1: 'MY_ALIAS_HERE', mic: 'João' } })
+    assert.equal(state.status, 'listening')
+    await click('#live .copyFormat')
+    await wait('#format[open]')
+    await page.selectOption('#aliasSource', 'app1')
+    assert.equal(await page.inputValue('#mask'), '[HH:mm:ss]')
+    await page.fill('#alias', '')
+    await click('#saveFormat')
+    await page.locator('#format').waitFor({ state: 'hidden' })
+    assert.deepEqual(format.aliases, { mic: 'João' })
+    await click('#live .copyFormat')
+    await wait('#format[open]')
+    format.aliases.app1 = 'Saved elsewhere'
+    await click('#saveFormat')
+    await wait('#formatError:has-text("another window")')
+    await click('#cancelFormat')
+    assert.equal(format.aliases.app1, 'Saved elsewhere')
     await click('#copyMore')
     await click('#copyAll')
     await wait('#summary:has-text("1 to 2 of 4")')
@@ -508,11 +593,7 @@ async function test() {
     await snap('lock')
     signedIn = true
     state.status = 'paused'
-    await page.route(page.url(), async route => {
-      const response = await route.fetch()
-      const body = (await response.text()).replace('<body>', '<body data-local-test>')
-      await route.fulfill({ response, body })
-    })
+    localTest = true
     await page.reload()
     await wait('#pairHint:has-text("MurmurIO Test terminal")')
     assert.doesNotMatch(await page.locator('#gate').innerText(), /tray/i)
