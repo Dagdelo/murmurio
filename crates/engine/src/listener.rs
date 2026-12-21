@@ -14,7 +14,7 @@ use murmurio_supervisor::{Engine, Permission};
 use std::{
     collections::VecDeque,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
@@ -24,14 +24,18 @@ use std::{
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
 pub fn list_sources() -> Result<()> {
+    serde_json::to_writer(std::io::stdout(), &discover()?)?;
+    Ok(())
+}
+
+pub fn discover() -> Result<Vec<Source>> {
     let _com = sessions::init_com()?;
     let sources: Vec<_> = sources::available(None)
         .into_values()
         .map(|(s, _)| s)
         .take(256)
         .collect();
-    serde_json::to_writer(std::io::stdout(), &sources)?;
-    Ok(())
+    Ok(sources)
 }
 
 struct Packet {
@@ -419,9 +423,19 @@ impl Delivery {
     }
 }
 
-fn launch(settings: Settings, id: u64) -> Receiver<Result<(Decoder, Report)>> {
+fn launch(
+    settings: Settings,
+    id: u64,
+    permission: Permission,
+) -> Receiver<Result<(Decoder, Report)>> {
     let (tx, rx) = mpsc::sync_channel(1);
     thread::spawn(move || {
+        // A paused in-process session may still be loading its model into VRAM.
+        static LOADING: Mutex<()> = Mutex::new(());
+        let _loading = LOADING.lock().unwrap_or_else(|err| err.into_inner());
+        if !permission.valid() {
+            return;
+        }
         let launch = || {
             let image = std::env::current_exe()?;
             let root = image.parent().context("engine path")?;
@@ -439,7 +453,10 @@ fn notify_fault(service: &Engine, reason: Fault) {
 }
 
 pub fn run() -> Result<()> {
-    let service = murmurio_supervisor::connect_engine()?;
+    run_session(murmurio_supervisor::connect_engine()?)
+}
+
+pub fn run_session(service: Engine) -> Result<()> {
     let cfg = service.control.recv_timeout(Duration::from_secs(2))?;
     let Instruction::Configure { settings } = serde_json::from_slice(&cfg)? else {
         return Err(anyhow!("missing configuration"));
@@ -476,7 +493,11 @@ pub fn run() -> Result<()> {
         }
         if decoder.is_none() && starting.is_none() && Instant::now() >= next {
             worker_id += 1;
-            starting = Some(launch(settings.clone(), worker_id));
+            starting = Some(launch(
+                settings.clone(),
+                worker_id,
+                service.read_permission(),
+            ));
         }
         if let Some(rx) = &starting {
             match rx.try_recv() {
