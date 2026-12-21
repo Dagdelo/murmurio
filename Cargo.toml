@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/engine", "crates/protocol"]
+members = ["crates/engine", "crates/protocol", "crates/store"]
 # Throwaway probes build on their own.
 exclude = ["spikes"]
 
