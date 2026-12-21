@@ -47,6 +47,12 @@ async function test() {
     await wait('#lines input')
     assert.equal(await page.locator('#lines .preview').count(), 0)
     await shot('live')
+    await click('#lines .text')
+    await wait('#message:has-text("Copied 1 line")')
+    assert.ok(await page.evaluate(() => window.copied.endsWith(' · Microphone · A entrega ficou para sexta.')))
+    assert.ok(await page.locator('#copyNew').isEnabled())
+    assert.ok(!await page.isVisible('#clipboard'))
+    await click('#clearSelected')
     for (const [width, height] of [[1920, 1080], [992, 720], [991, 720], [736, 720], [735, 720], [640, 360]]) {
       await page.setViewportSize({ width, height })
       await page.waitForFunction(() => {
