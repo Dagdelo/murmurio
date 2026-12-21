@@ -4,7 +4,7 @@ use crate::{
     sidecar::{self, Message, Stream},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use murmurio_protocol::{Backend, Device, Language, Model, RATE, Report, Settings};
+use murmurio_protocol::{Backend, Device, Glossary, Language, Model, RATE, Report, Settings};
 use murmurio_supervisor::{Worker, spawn_worker};
 use sha2::{Digest, Sha256};
 use std::{
@@ -134,6 +134,7 @@ impl Pipe {
         root: &Path,
         role: Role,
         config: &Settings,
+        glossary: &Glossary,
         worker: u64,
     ) -> Result<(Self, Backend, String)> {
         let models = root.join("models");
@@ -200,6 +201,7 @@ impl Pipe {
             worker,
             config.sources.first().map_or(Language::En, |s| s.language),
             device,
+            (role == Role::Nemotron).then_some(glossary),
         ))?;
         let ready = decoder.messages.recv_timeout(Duration::from_secs(40))??;
         let Message::Ready {
@@ -292,7 +294,12 @@ impl Drop for Pipe {
 }
 
 impl Decoder {
-    pub fn launch(root: &Path, config: &Settings, worker: u64) -> Result<(Self, Report)> {
+    pub fn launch(
+        root: &Path,
+        config: &Settings,
+        glossary: &Glossary,
+        worker: u64,
+    ) -> Result<(Self, Report)> {
         config.validate()?;
         let streaming = config.model == Model::Nemotron;
         let role = if streaming {
@@ -304,10 +311,11 @@ impl Decoder {
         } else {
             Role::Whisper
         };
-        let (recognizer, backend, mut adapter) = Pipe::launch(root, role, config, worker)?;
+        let (recognizer, backend, mut adapter) =
+            Pipe::launch(root, role, config, glossary, worker)?;
         let vad = if streaming {
             adapter = format!("Nemotron · {adapter}");
-            Some(Pipe::launch(root, Role::Silero, config, worker)?.0)
+            Some(Pipe::launch(root, Role::Silero, config, glossary, worker)?.0)
         } else {
             None
         };
@@ -341,9 +349,9 @@ pub fn replay(args: &[String]) -> Result<()> {
         args.len() >= 2
             && args[2..].iter().all(|a| matches!(
                 a.as_str(),
-                "--cpu" | "--small" | "--pt" | "--dual" | "--nemotron"
+                "--cpu" | "--small" | "--pt" | "--dual" | "--nemotron" | "--glossary-stdin"
             )),
-        "usage: replay ROOT WAV [--cpu] [--small | --nemotron] [--pt] [--dual]"
+        "usage: replay ROOT WAV [--cpu] [--small | --nemotron] [--pt] [--dual] [--glossary-stdin]"
     );
     let root = Path::new(&args[0]).canonicalize()?;
     let flag = |name: &str| args[2..].iter().any(|a| a == name);
@@ -371,6 +379,17 @@ pub fn replay(args: &[String]) -> Result<()> {
     } else {
         Language::En
     };
+    let glossary = if flag("--glossary-stdin") {
+        let mut input = Vec::new();
+        std::io::stdin().take(131073).read_to_end(&mut input)?;
+        ensure!(input.len() <= 131072, "glossary too large");
+        let mut glossary: Glossary =
+            serde_json::from_slice(&input).map_err(|_| anyhow!("invalid glossary JSON"))?;
+        glossary.normalize()?;
+        glossary.active([lang])
+    } else {
+        Glossary::default()
+    };
     let mut wav = hound::WavReader::open(&args[1])?;
     let spec = wav.spec();
     ensure!(
@@ -382,9 +401,9 @@ pub fn replay(args: &[String]) -> Result<()> {
     );
     let duration = wav.duration() as u64;
     let mut samples = wav.samples::<i16>();
-    let (mut decoder, ready) = Decoder::launch(&root, &settings, 1)?;
+    let (mut decoder, ready) = Decoder::launch(&root, &settings, &glossary, 1)?;
     println!("{}", serde_json::to_string(&ready)?);
-    let mut host = Host::for_model(settings.model);
+    let mut host = Host::for_model(settings.model, &glossary);
     let count = if flag("--dual") { 2 } else { 1 };
     let streams = (0..count)
         .map(|slot| Stream {

@@ -175,8 +175,14 @@ impl Settings {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Instruction {
-    Configure { settings: Settings },
-    Receipt { seq: u64 },
+    Configure {
+        settings: Settings,
+        #[serde(default, skip_serializing_if = "Glossary::is_empty")]
+        glossary: Glossary,
+    },
+    Receipt {
+        seq: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

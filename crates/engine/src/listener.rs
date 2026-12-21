@@ -9,7 +9,7 @@ use crate::{
     sources::{self, Devices, Endpoint},
 };
 use anyhow::{Context, Result, anyhow, ensure};
-use murmurio_protocol::{Envelope, Fault, Instruction, RATE, Report, Settings, Source};
+use murmurio_protocol::{Envelope, Fault, Glossary, Instruction, RATE, Report, Settings, Source};
 use murmurio_supervisor::{Engine, Permission};
 use std::{
     collections::VecDeque,
@@ -425,6 +425,7 @@ impl Delivery {
 
 fn launch(
     settings: Settings,
+    glossary: Glossary,
     id: u64,
     permission: Permission,
 ) -> Receiver<Result<(Decoder, Report)>> {
@@ -439,7 +440,7 @@ fn launch(
         let launch = || {
             let image = std::env::current_exe()?;
             let root = image.parent().context("engine path")?;
-            Decoder::launch(root, &settings, id)
+            Decoder::launch(root, &settings, &glossary, id)
         };
         let _ = tx.send(launch());
     });
@@ -458,10 +459,16 @@ pub fn run() -> Result<()> {
 
 pub fn run_session(service: Engine) -> Result<()> {
     let cfg = service.control.recv_timeout(Duration::from_secs(2))?;
-    let Instruction::Configure { settings } = serde_json::from_slice(&cfg)? else {
+    let Instruction::Configure {
+        settings,
+        mut glossary,
+    } = serde_json::from_slice(&cfg)?
+    else {
         return Err(anyhow!("missing configuration"));
     };
     settings.validate()?;
+    glossary.normalize()?;
+    let glossary = glossary.active(settings.sources.iter().map(|source| source.language));
     ensure!(!settings.sources.is_empty(), "no sources");
     let mut streams = Inputs {
         tracks: settings.sources.iter().map(|_| None).collect(),
@@ -472,7 +479,7 @@ pub fn run_session(service: Engine) -> Result<()> {
         next_scan: Instant::now(),
     };
     let mut delivery = Delivery::default();
-    let mut host = Host::for_model(settings.model);
+    let mut host = Host::for_model(settings.model, &glossary);
     let mut decoder: Option<Decoder> = None;
     let mut starting = None;
     let mut worker_id = 0;
@@ -495,6 +502,7 @@ pub fn run_session(service: Engine) -> Result<()> {
             worker_id += 1;
             starting = Some(launch(
                 settings.clone(),
+                glossary.clone(),
                 worker_id,
                 service.read_permission(),
             ));

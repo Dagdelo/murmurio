@@ -1,6 +1,6 @@
 //! MurmurIO v2. Only a matching worker/slot/request can consume a decode credit.
 use anyhow::{Context, Result, bail, ensure};
-use murmurio_protocol::{Backend, Device, Language, MAX_STREAMS, MAX_TEXT, Model};
+use murmurio_protocol::{Backend, Device, Glossary, Language, MAX_STREAMS, MAX_TEXT, Model};
 use std::io::{Cursor, Read};
 
 pub const WHISPER: &str = "d1be6fde11ac6e0407606b4e42fe72d34add8037";
@@ -103,7 +103,7 @@ fn write_language(buf: &mut Vec<u8>, lang: Language) {
     buf.extend_from_slice(lang.code().as_bytes());
 }
 
-pub fn load(worker: u64, language: Language, device: Device) -> Vec<u8> {
+pub fn load(worker: u64, language: Language, device: Device, boost: Option<&Glossary>) -> Vec<u8> {
     frame(1, |buf| {
         buf.push(2);
         buf.extend_from_slice(&worker.to_le_bytes());
@@ -116,6 +116,17 @@ pub fn load(worker: u64, language: Language, device: Device) -> Vec<u8> {
             Device::Cuda => 3,
         });
         buf.push(1);
+        // Only the isolated NeMo process accepts the optional versioned speech-context extension.
+        if let Some(terms) = boost.filter(|g| g.enabled && !g.is_empty()) {
+            buf.push(1);
+            for phrases in [&terms.en, &terms.pt] {
+                buf.extend_from_slice(&(phrases.len() as u16).to_le_bytes());
+                for phrase in phrases {
+                    buf.extend_from_slice(&(phrase.len() as u16).to_le_bytes());
+                    buf.extend_from_slice(phrase.as_bytes());
+                }
+            }
+        }
     })
 }
 
@@ -387,6 +398,29 @@ mod tests {
     }
 
     #[test]
+    fn glossary_wire_extension_is_absent_by_default_and_language_order_is_fixed() {
+        let mut phrases = Glossary {
+            enabled: false,
+            en: vec!["Rust".into()],
+            pt: vec!["Olá".into()],
+        };
+        let frame = |terms: Option<&Glossary>| load(4, Language::Pt, Device::Cuda, terms);
+        let baseline = frame(None);
+        assert_eq!(frame(Some(&phrases)), baseline);
+        phrases.enabled = true;
+        let extended = frame(Some(&phrases));
+        assert_eq!(&extended[4..baseline.len()], &baseline[4..]);
+        assert_eq!(
+            &extended[baseline.len()..],
+            b"\x01\x01\0\x04\0Rust\x01\0\x04\0Ol\xc3\xa1"
+        );
+        assert_eq!(
+            u32::from_le_bytes(extended[..4].try_into().unwrap()) as usize,
+            extended.len() - 4
+        );
+    }
+
+    #[test]
     fn a_decoder_cannot_report_another_runtime_as_its_own() {
         let ready = |version: &str, commit: &str| {
             frame(0x81, |b| {
@@ -417,6 +451,6 @@ mod tests {
         ] {
             assert!(read(&mut bad.as_slice(), WHISPER).is_err());
         }
-        assert_eq!(load(7, Language::En, Device::Cuda).last(), Some(&1));
+        assert_eq!(load(7, Language::En, Device::Cuda, None).last(), Some(&1));
     }
 }

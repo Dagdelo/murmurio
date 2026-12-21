@@ -153,7 +153,7 @@ fn answer(request: Request) -> Message {
 #[test]
 fn streaming_uses_one_origin_and_a_single_final_even_when_the_last_push_has_no_suffix() -> Result<()>
 {
-    let mut host = Host::for_model(Model::Nemotron);
+    let mut host = Host::for_model(Model::Nemotron, &Glossary::default());
     let stream = opened(&mut host, 0)?;
     let start = 400 * MS;
     let end = start + 7800 * MS;
@@ -235,8 +235,64 @@ fn streaming_uses_one_origin_and_a_single_final_even_when_the_last_push_has_no_s
 }
 
 #[test]
+fn only_whisper_uses_initial_prompts_and_only_in_the_selected_language() -> Result<()> {
+    let glossary = Glossary {
+        enabled: true,
+        en: vec!["MurmurIO".into(), "C++".into()],
+        pt: vec!["São Paulo".into()],
+    };
+    for model in [Model::Turbo, Model::Small, Model::Nemotron] {
+        let mut host = Host::for_model(model, &glossary);
+        opened(&mut host, 0)?;
+        host.open(
+            Stream {
+                slot: 1,
+                generation: 1,
+            },
+            Language::Pt,
+            0,
+            false,
+        )?;
+        for (index, expected) in ["MurmurIO, C++", "São Paulo"].into_iter().enumerate() {
+            let t = host.tracks[index].as_mut().unwrap();
+            t.buffer.append(&[0; 8000]);
+            t.boundary(Boundary::Begin(0), &mut host.output)?;
+            let job = t
+                .boundary(
+                    Boundary::End(Span {
+                        start: 0,
+                        end: 8000,
+                    }),
+                    &mut host.output,
+                )?
+                .unwrap();
+            assert_eq!(
+                job.prompt,
+                if model == Model::Nemotron {
+                    ""
+                } else {
+                    expected
+                }
+            );
+        }
+    }
+    assert_eq!(preview_prompt("", "last words".into()), "last words");
+    assert_eq!(
+        preview_prompt("C++", "algum código".into()),
+        "C++ algum código"
+    );
+    let terms = "á".repeat(98);
+    assert_eq!(
+        preview_prompt(&terms, "longer abc".into()),
+        format!("{terms} abc")
+    );
+    assert_eq!(preview_prompt(&terms, "éé".into()), terms);
+    Ok(())
+}
+
+#[test]
 fn restarting_a_streaming_worker_replays_the_whole_unfinished_prefix() -> Result<()> {
-    let mut host = Host::for_model(Model::Nemotron);
+    let mut host = Host::for_model(Model::Nemotron, &Glossary::default());
     let stream = opened(&mut host, 0)?;
     host.tracks[0].as_mut().unwrap().preview = Some(job(0, 1, false));
     host.tick(&mut |_| Ok(()))?;

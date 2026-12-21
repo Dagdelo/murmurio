@@ -490,6 +490,10 @@ impl Core {
             Event::EngineReady(id) if self.admits(id) => {
                 let instruction = Instruction::Configure {
                     settings: self.policy.settings.clone(),
+                    glossary: self
+                        .policy
+                        .glossary
+                        .active(self.policy.settings.sources.iter().map(|s| s.language)),
                 };
                 self.command(Command::Control(id, serde_json::to_vec(&instruction)?))?;
             }

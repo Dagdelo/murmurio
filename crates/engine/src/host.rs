@@ -2,7 +2,7 @@
 use crate::sidecar::{Message, Request, Stream, Word};
 use crate::speech::{Agreement, Boundary, Gate, MS, reject};
 use anyhow::{Result, bail, ensure};
-use murmurio_protocol::{Language, MAX_STREAMS, Model, RATE, Report, TurnKey};
+use murmurio_protocol::{Glossary, Language, MAX_STREAMS, Model, RATE, Report, TurnKey};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -111,6 +111,7 @@ struct Pending {
 struct Track {
     stream: Stream,
     streaming: bool,
+    whisper_prompt: String,
     submitted: Option<(u64, usize)>,
     lang: Language,
     timeline: Timeline,
@@ -226,7 +227,7 @@ impl Track {
                     end: span.end,
                     base,
                     pcm: self.buffer.slice(base, end)?,
-                    prompt: String::new(),
+                    prompt: self.whisper_prompt.clone(),
                     final_turn: true,
                     queued: Instant::now(),
                     revision: turn.revision + 1,
@@ -262,7 +263,11 @@ impl Track {
                 turn.last_preview = self.processed;
                 return Ok(());
             }
-            (base, self.processed, turn.agreement.prompt())
+            (
+                base,
+                self.processed,
+                preview_prompt(&self.whisper_prompt, turn.agreement.prompt()),
+            )
         };
         turn.last_preview = end;
         self.preview = Some(Job {
@@ -350,6 +355,26 @@ impl Track {
     }
 }
 
+fn preview_prompt(terms: &str, context: String) -> String {
+    if terms.is_empty() {
+        return context;
+    }
+    // Keep whole trailing words from the rolling context in the remaining byte budget.
+    let mut suffix = "";
+    for (i, _) in context.rmatch_indices(' ').chain(std::iter::once((0, ""))) {
+        let candidate = context[i..].trim_start();
+        if terms.len() + 1 + candidate.len() > 200 {
+            break;
+        }
+        suffix = candidate;
+    }
+    if suffix.is_empty() {
+        terms.to_owned()
+    } else {
+        format!("{terms} {suffix}")
+    }
+}
+
 fn preview_gap(first: bool, cost_ms: f64, speaking: usize) -> u64 {
     if first {
         350
@@ -361,6 +386,7 @@ fn preview_gap(first: bool, cost_ms: f64, speaking: usize) -> u64 {
 #[derive(Default)]
 pub struct Host {
     streaming: bool,
+    glossary: Glossary,
     tracks: [Option<Track>; MAX_STREAMS],
     resetting: [Option<(Stream, Instant)>; MAX_STREAMS],
     finals: VecDeque<Job>,
@@ -372,9 +398,14 @@ pub struct Host {
 }
 
 impl Host {
-    pub fn for_model(model: Model) -> Self {
+    pub fn for_model(model: Model, glossary: &Glossary) -> Self {
         Self {
             streaming: model == Model::Nemotron,
+            glossary: if model != Model::Nemotron && glossary.enabled {
+                glossary.clone()
+            } else {
+                Glossary::default()
+            },
             ..Self::default()
         }
     }
@@ -391,6 +422,7 @@ impl Host {
         self.tracks[index] = Some(Track {
             stream,
             streaming: self.streaming,
+            whisper_prompt: self.glossary.whisper_terms(lang).join(", "),
             submitted: None,
             lang,
             timeline: Timeline {
