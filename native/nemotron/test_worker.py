@@ -19,6 +19,17 @@ def decode(request, pcm, final=False, slot=0, generation=1, turn=1, language=b"e
     return frame(3, identity + b"\0\0" + pcm)
 
 
+def group(*terms):
+    return pack("<H", len(terms)) + b"".join(pack("<H", len(s)) + s for s in terms)
+
+
+def transcript(command, result):
+    assert result[:38] == b"\x83" + command[5:42]
+    guard, size = unpack_from("<fH", result, 38)
+    assert guard == 0 and result[44 + size :] == b"\0\0"
+    return result[44 : 44 + size].decode("utf-8")
+
+
 def main(exe, model, wav):
     data = Path(wav).read_bytes()
     assert (
@@ -26,7 +37,8 @@ def main(exe, model, wav):
         == "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e"
     )
     pcm = data[78:]
-    load = frame(1, pack("<BQB3sBB", 2, 17, 12, b"\x02en", 3, 1))
+    header = pack("<BQB3sBB", 2, 17, 12, b"\x02en", 3, 1)
+    load = frame(1, header)
     reset = frame(4, pack("<BQ", 8, 1))
     ping = frame(6)
 
@@ -75,14 +87,51 @@ def main(exe, model, wav):
     assert replies[0] == ready + b"".join(bytes([len(s)]) + s for s in fields)
     assert replies[-1] == b"\x86"
     requests = [c for c in commands if c[4] == 3]
-    texts = []
-    for command, result in zip(requests, replies[1:-1], strict=True):
-        assert result[:38] == b"\x83" + command[5:42]
-        guard, size = unpack_from("<fH", result, 38)
-        assert guard == 0 and result[44 + size :] == b"\0\0"
-        texts.append(result[44 : 44 + size].decode("utf-8"))
+    texts = [transcript(c, r) for c, r in zip(requests, replies[1:-1], strict=True)]
     assert not texts[0] and not texts[1] and not texts[5]
     assert texts[2] and texts[3] and texts[4] == texts[6] and texts[4]
+
+    extension = header + b"\x01"
+    empty = frame(1, extension + group() + group())
+    assert run([empty, commands[1]]) == replies[:2]
+    english = group(b"fellow citizens", b"country")
+    portuguese = group("São Luís".encode(), b"Fortaleza")
+    configured = frame(1, extension + english + portuguese)
+    requests = [
+        decode(1, pcm[:6400]),
+        decode(2, bytes(6400), True, slot=8, language=b"pt"),
+        decode(3, pcm, True),
+    ]
+    ready, *results = run([configured, *requests])
+    assert ready == replies[0]
+    first, silent, final = [
+        transcript(c, r) for c, r in zip(requests, results, strict=True)
+    ]
+    assert not first and not silent and final
+
+    boundary = ("🚀" * 40 + "a" * 40).encode()  # 80 scalars, 200 bytes.
+    full = [boundary] * 40 + [boundary[:192]]
+    assert run([frame(1, extension + group() + group(*full))]) == [replies[0]]
+    for malformed in [
+        b"\x02" + group() + group(),
+        b"\x01" + english,
+        b"\x01" + english + portuguese[:-1],
+        b"\x01" + english + portuguese + b"\0",
+        b"\x01" + group(*([b"x"] * 101)) + group(),
+        b"\x01" + group() + group(*full, b"x"),
+    ]:
+        assert not run([frame(1, header + malformed)], 5)
+    for term in (
+        b"",
+        b"abc\0",
+        b"a\n",
+        b"\xc2\x80",
+        "a\u202eb".encode(),
+        b"\xff",
+        b"x" * 81,
+        "界".encode() * 67,
+    ):
+        assert not run([frame(1, extension + group(term) + group())], 5)
 
     assert not run([load[:-2] + b"\x01\x01"], 5)
     assert not run([ping[:3]], 5)
