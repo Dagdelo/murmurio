@@ -1,5 +1,7 @@
 # MurmurIO: design
 
+See the [Windows service proposal](plan/README.md) for the current review. This revision preserves the earlier design and measurements.
+
 Status: proposed, revision 5, 2026-12-18. Author: Claude Opus 5.5 (Anthropic, top tier). MurmurIO builds its own transcription
 engine and every other piece in Rust; Tet-a-tet will later replace its transcription layer with MurmurIO. Revision 5
 folds in the reviews of revision 4 (Astra and Neon FAIL, Fable's independent plan), the lab's measurements, and step 1
