@@ -204,6 +204,7 @@ async function test() {
     const layout = async () => assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth && document.querySelector('#control').getBoundingClientRect().bottom < innerHeight))
     await page.goto('http://127.0.0.1:' + server.address().port)
     await snap('pair')
+    assert.match(await page.locator('#pairHint').innerText(), /Windows tray/)
     await page.evaluate(() => {
       window.stale = false
       new MutationObserver(entries => {
@@ -447,6 +448,24 @@ async function test() {
     assert.equal(await page.locator('textarea').count(), 0)
     assert.equal(await page.locator('body').getByText(/Projeto Azul/).count(), 0)
     await snap('lock')
+    signedIn = true
+    state.status = 'paused'
+    await page.route(page.url(), async route => {
+      const response = await route.fetch()
+      const body = (await response.text()).replace('<body>', '<body data-local-test>')
+      await route.fulfill({ response, body })
+    })
+    await page.reload()
+    await wait('#pairHint:has-text("MurmurIO Test terminal")')
+    assert.doesNotMatch(await page.locator('#gate').innerText(), /tray/i)
+    await pair()
+    await wait('#status:has-text("Paused")')
+    await nav('settings')
+    assert.ok(await page.locator('#lock_capture').isDisabled())
+    await click('#control')
+    await wait('#confirm[open]')
+    assert.match(await page.locator('#confirm').innerText(), /Closing this dashboard also ends the test/)
+    await page.keyboard.press('Escape')
     assert.deepEqual(errors, [])
     console.log('Dashboard fixture passed in ' + browser.version())
   } finally {
