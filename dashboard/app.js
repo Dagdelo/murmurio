@@ -81,6 +81,9 @@ async function connect(code) {
   let refreshTimer
   let heartbeat
   let savedVersion
+  let whisperDevice
+  const missingModel = model => model === 'nemotron' && state.nemotron !== true
+  const unavailable = 'Nemotron is unavailable. Choose Whisper in Settings or reopen MurmurIO Test to retry.'
   const headers = () => token ? { Authorization: 'Bearer ' + token } : {}
   const active = () => !signal.aborted && !document.hidden
 
@@ -155,7 +158,34 @@ async function connect(code) {
     if (page === 'history') dashboard.search()
     if (page === 'live') dashboard.draw()
     if (page === 'settings' && (previous !== page || savedVersion == null)) loadSettings()
+    else if (previous === 'settings') updateModel()
     charts.visible(page === 'metrics')
+  }
+
+  function updateModel() {
+    const { settings, status } = state
+    const paused = status === 'paused'
+    const model = $('#model')
+    const nemo = model.value === 'nemotron'
+    const missing = missingModel(model.value)
+    $('#nemotron').disabled = state.nemotron !== true
+    $('#nemotron').hidden = state.nemotron !== true && !nemo && settings.model !== 'nemotron'
+    model.disabled = !paused
+    $('#device').disabled = nemo
+    const hint = $('#modelHint')
+    const text = !nemo ? '' : missing ? unavailable :
+      'Experimental · CUDA only. Per-word scores are unavailable. To switch back, pause capture and choose Whisper.'
+    hint.hidden = !nemo
+    if (hint.textContent !== text) hint.textContent = text
+    $('#pauseHint').hidden = paused
+    $('#preferences .primary').disabled = !paused || missing
+
+    const pending = page === 'settings' && model.value !== settings.model
+    const ctl = $('#control')
+    ctl.disabled = busy || status === 'stopping' || (paused && pending)
+    ctl.textContent = !paused ? (status === 'stopping' ? 'Stopping…' : 'Pause capture') :
+      pending ? 'Save model first' : missingModel(settings.model) ? 'Choose model' :
+      settings.sources.length ? 'Start capture' : 'Choose sources'
   }
 
   function render(next) {
@@ -179,11 +209,10 @@ async function connect(code) {
       $('#status').textContent = label
       $('#status').dataset.state = status
     }
-    const ctl = $('#control')
-    ctl.disabled = busy || status === 'stopping'
-    ctl.textContent = status === 'paused' ? (settings.sources.length ? 'Start capture' : 'Choose sources') :
-      status === 'stopping' ? 'Stopping…' : 'Pause capture'
-    $('#reason').textContent = [reason, store.pressure ? 'Storage space is low.' : ''].filter(Boolean).join('\n')
+    updateModel()
+    const recovery = missingModel(settings.model) ? unavailable : settings.model === 'nemotron' && status === 'fault' ?
+      'Pause capture, then choose a Whisper model in Settings.' : ''
+    $('#reason').textContent = [reason, recovery, store.pressure ? 'Storage space is low.' : ''].filter(Boolean).join('\n')
     const sources = settings.sources.map(s => {
       const item = element('li')
       const ready = available.some(a => a.id === s.id)
@@ -196,8 +225,6 @@ async function connect(code) {
     $('#engine').textContent = [$('#model option[value="' + settings.model + '"]').text,
       backend ? [backend.toUpperCase(), adapter].filter(Boolean).join(' · ') : settings.device.toUpperCase() + ' requested'].join('\n')
     $('#retention').textContent = effectiveRetention()
-    $('#pauseHint').hidden = status === 'paused'
-    $('#preferences .primary').disabled = status !== 'paused'
     $('#storage').textContent = (store.used_bytes / 1048576).toFixed(1) + ' MiB used · ' +
       (store.free_bytes / 1073741824).toFixed(1) + ' GiB free · ' + store.pending_deletes + ' pending deletions'
     dashboard.update(state)
@@ -275,6 +302,7 @@ async function connect(code) {
   }
 
   async function control(action, version = state.version, confirm = false) {
+    if (action === 'resume' && missingModel(state.settings.model)) return notice(unavailable)
     busy = true
     $('#control').disabled = true
     try {
@@ -287,7 +315,7 @@ async function connect(code) {
       }
     } finally {
       busy = false
-      if (active()) $('#control').disabled = state.status === 'stopping'
+      if (active()) updateModel()
     }
   }
 
@@ -334,6 +362,8 @@ async function connect(code) {
   function loadSettings() {
     savedVersion = state.version
     for (const key of ['model', 'device', 'audio_days', 'text_days']) $('#' + key).value = state.settings[key]
+    whisperDevice = state.settings.device
+    updateModel()
     $('#lock_capture').checked = state.settings.lock_capture
     $('#chrome_titles').checked = state.settings.chrome_titles === true
     listSources(state.available, state.settings.sources)
@@ -361,6 +391,8 @@ async function connect(code) {
       (shorter ? '\n\nShorter retention can permanently delete older records.' : '')
     const saveLabel = settings.chrome_titles && !current.chrome_titles ? 'Save settings and Chrome titles' : 'Save settings'
     if (!await ask('Save settings?', effect, saveLabel, !!shorter)) return
+    if (state.status !== 'paused') return notice('Pause capture before saving settings.')
+    if (missingModel(settings.model)) return notice(unavailable)
     render(await api('/settings', { settings, version: savedVersion }, { method: 'PUT' }))
     if (!active()) return
     loadSettings()
@@ -689,6 +721,12 @@ async function connect(code) {
       show('settings')
     }
     $('#reset').onclick = loadSettings
+    $('#model').onchange = () => {
+      const device = $('#device')
+      if (!device.disabled) whisperDevice = device.value
+      device.value = $('#model').value === 'nemotron' ? 'cuda' : whisperDevice
+      updateModel()
+    }
     $('#preferences').onsubmit = e => { e.preventDefault(); run(save) }
     $('#discover').onclick = () => run(async () => {
       const { sources } = await api('/sources')
@@ -697,11 +735,15 @@ async function connect(code) {
     $('#exit').onclick = signOut
     $('#control').onclick = () => {
       if (state.status !== 'paused') return run(() => control('pause'))
+      if (missingModel(state.settings.model)) {
+        show('settings')
+        return $('#model').focus()
+      }
       if (!state.settings.sources.length) return show('settings')
       run(async () => {
         const settings = state.settings
         const version = state.version
-        const effect = scope(settings) + '\n\n' + effectiveRetention() + '\n' +
+        const effect = scope(settings) + '\n\n' + $('#engine').textContent + '\n' + effectiveRetention() + '\n' +
           lockNotice(settings) + (localTest ? ' Closing this dashboard also ends the test.' : ' Closing the dashboard does not stop recording.')
         if (await ask('Start capture?', effect, 'Start capture')) {
           if (state.version !== version) return notice('Settings changed. Check the sources and start again.')

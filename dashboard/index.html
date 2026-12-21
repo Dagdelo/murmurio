@@ -159,8 +159,15 @@
           </fieldset>
           <fieldset>
             <legend>Transcription</legend>
-            <label>Model <select id="model"><option value="turbo">Large v3 Turbo</option><option value="small">Small</option></select></label>
-            <label>Processor <select id="device"><option value="auto">Automatic</option><option value="cuda">CUDA</option><option value="gpu">GPU</option><option value="cpu">CPU</option></select></label>
+            <label for="model">Model
+              <select id="model" aria-describedby="modelHint">
+                <option value="turbo">Whisper Large v3 Turbo</option>
+                <option value="small">Whisper Small</option>
+                <option id="nemotron" value="nemotron" disabled hidden>Nemotron 3.5 Streaming 0.6B (Q8)</option>
+              </select>
+            </label>
+            <label for="device">Processor <select id="device"><option value="auto">Automatic</option><option value="cuda">CUDA</option><option value="gpu">GPU</option><option value="cpu">CPU</option></select></label>
+            <p id="modelHint" role="status" hidden></p>
             <label><input type="checkbox" id="lock_capture"> Continue recording while Windows is locked</label>
           </fieldset>
           <fieldset>
