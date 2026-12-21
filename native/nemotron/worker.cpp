@@ -109,16 +109,55 @@ Recognizer create(const std::string& path) {
     return Recognizer(raw, nemo_speech_asr_destroy);
 }
 
+// LOAD owns the strings and pointer table until every stream closes.
+struct Glossary {
+    std::vector<std::string> terms;
+    std::vector<const char*> phrases;
+    nemo_speech_asr_speech_context context{};
+
+    void read(stt::Reader& r) {
+        uint16_t count = 0;
+        require(r.u16(count) && count <= 100);
+        terms.resize(count);
+        size_t remaining = 8192;
+        for (auto& term : terms) {
+            require(r.str16(term) && !term.empty() && term.size() <= 200 && term.size() <= remaining);
+            remaining -= term.size();
+            wchar_t units[160];
+            const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, term.data(),
+                                              static_cast<int>(term.size()), units, 160);
+            require(n > 0);
+            int scalars = 0;
+            for (int i = 0; i < n; ++i) {
+                const auto ch = units[i];
+                // Match the host's control and bidirectional formatting exclusions.
+                require(ch >= 0x20 && (ch < 0x7f || ch > 0x9f) && ch != 0x061c &&
+                        ch != 0x200e && ch != 0x200f && (ch < 0x2028 || ch > 0x202e) &&
+                        (ch < 0x2066 || ch > 0x2069));
+                if (!IS_LOW_SURROGATE(ch)) ++scalars;
+            }
+            require(scalars <= 80);
+            phrases.push_back(term.c_str());
+        }
+        context = {sizeof(context), phrases.data(), phrases.size(), 2.5f};
+    }
+};
+
 struct Turn {
     std::unique_ptr<nemo_speech_asr_stream, decltype(&nemo_speech_asr_stream_close)> stream{
         nullptr, nemo_speech_asr_stream_close};
     std::vector<float> pcm;
     std::string text;
 
-    void start(nemo_speech_asr_recognizer* recognizer, const std::string& language) {
+    void start(nemo_speech_asr_recognizer* recognizer, const std::string& language,
+               const Glossary* glossary = nullptr) {
         auto opts = nemo_speech_asr_recognition_options_default();
         opts.language_code = language == "en" ? "en-US" : "pt-BR";
         opts.interim_results = true;
+        if (glossary && glossary->context.phrase_count) {
+            opts.speech_contexts = &glossary->context;
+            opts.speech_context_count = 1;
+        }
         nemo_speech_asr_stream* raw = nullptr;
         check(nemo_speech_asr_streaming_recognize(recognizer, &opts, &raw));
         require(raw != nullptr);
@@ -162,13 +201,19 @@ bool valid_language(const std::string& language) {
     return language == "en" || language == "pt";
 }
 
-Recognizer load(stt::Reader& r, const std::string& path) {
+Recognizer load(stt::Reader& r, const std::string& path, Glossary& english, Glossary& portuguese) {
     uint8_t version, threads, device, beam;
     uint64_t worker = 0;
     std::string language;
     require(r.u8(version) && version == 2 && r.u64(worker) && worker && r.u8(threads) && threads == 12 &&
             r.str8(language) && valid_language(language) && r.u8(device) && device == 3 &&
-            r.u8(beam) && beam == 1 && !r.remaining());
+            r.u8(beam) && beam == 1);
+    if (r.remaining()) {
+        require(r.u8(version) && version == 1);
+        english.read(r);
+        portuguese.read(r);
+        require(!r.remaining());
+    }
     const auto exe_hash = stt::platform::sha256(stt::platform::executable());
     require(!exe_hash.empty() && stt::platform::sha256(path) == model_hash);
     const std::string version_name = nemo_speech_asr_version();
@@ -205,6 +250,7 @@ struct Slot {
 };
 
 struct Worker {
+    Glossary english, portuguese;
     Recognizer recognizer{nullptr, nemo_speech_asr_destroy};
     Slot sources[slots];
     uint64_t last_request = 0;
@@ -217,7 +263,7 @@ struct Worker {
         }
         if (frame.type == stt::kLoad) {
             require(!recognizer);
-            recognizer = load(r, path);
+            recognizer = load(r, path, english, portuguese);
             return;
         }
         require(recognizer != nullptr);
@@ -259,7 +305,7 @@ struct Worker {
         require(slot.language == language && utterance >= slot.utterance);
         if (utterance > slot.utterance) {
             slot.turn = {};
-            slot.turn.start(recognizer.get(), language);
+            slot.turn.start(recognizer.get(), language, language == "en" ? &english : &portuguese);
             slot.utterance = utterance;
             slot.base = base;
         }
