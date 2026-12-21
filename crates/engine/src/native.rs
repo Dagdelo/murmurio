@@ -4,7 +4,7 @@ use crate::{
     sidecar::{self, Message, Stream},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use murmurio_protocol::{Device, Language, Model, RATE, Report, Settings};
+use murmurio_protocol::{Backend, Device, Language, Model, RATE, Report, Settings};
 use murmurio_supervisor::{Worker, spawn_worker};
 use sha2::{Digest, Sha256};
 use std::{
@@ -19,6 +19,19 @@ use std::{
 };
 
 pub struct Decoder {
+    recognizer: Pipe,
+    vad: Option<Pipe>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Whisper,
+    Silero,
+    Nemotron,
+}
+
+struct Pipe {
+    role: Role,
     child: Worker,
     input: SyncSender<Vec<u8>>,
     messages: Receiver<Result<Message>>,
@@ -96,23 +109,64 @@ fn verify_native(dir: &Path) -> Result<String> {
     Ok(executable)
 }
 
-impl Decoder {
-    pub fn launch(
-        native: &Path,
-        models: &Path,
+fn verify_model(folder: &Path, (name, expected): (&str, &str)) -> Result<String> {
+    let path = folder.join(name);
+    ensure!(digest(&path)? == expected, "model digest mismatch");
+    Ok(path.to_str().context("invalid model path")?.to_owned())
+}
+
+// The optional local kit is separate from both the Whisper DLL set and the service package.
+pub fn verify_nemotron(root: &Path) -> Result<()> {
+    let kit = root.join("nemotron");
+    ensure!(
+        kit.symlink_metadata()?.file_attributes() & 0x400 == 0,
+        "linked test kit"
+    );
+    verify_native(&kit.join("asr"))?;
+    verify_native(&kit.join("vad"))?;
+    verify_model(&kit, sidecar::model_file(Model::Nemotron))?;
+    verify_model(&root.join("models"), sidecar::SILERO)?;
+    Ok(())
+}
+
+impl Pipe {
+    fn launch(
+        root: &Path,
+        role: Role,
         config: &Settings,
         worker: u64,
-    ) -> Result<(Self, Report)> {
-        let exe_hash = verify_native(native)?;
-        let (name, model_hash) = sidecar::model_file(config.model);
-        let (vad, vad_hash) = sidecar::SILERO;
-        let model = models.join(name);
-        let silero = models.join(vad);
-        ensure!(
-            digest(&model)? == model_hash && digest(&silero)? == vad_hash,
-            "model digest mismatch"
-        );
-        let args = [model, silero].map(|p| p.to_string_lossy().into_owned());
+    ) -> Result<(Self, Backend, String)> {
+        let models = root.join("models");
+        let kit = root.join("nemotron");
+        let model = sidecar::model_file(config.model);
+        let vad = sidecar::SILERO;
+        let (native, args, commit, model_hash, vad_hash, device) = match role {
+            Role::Whisper => (
+                root.join("native"),
+                vec![verify_model(&models, model)?, verify_model(&models, vad)?],
+                sidecar::WHISPER,
+                model.1,
+                vad.1,
+                config.device,
+            ),
+            Role::Silero => (
+                kit.join("vad"),
+                vec!["--vad-only".to_owned(), verify_model(&models, vad)?],
+                sidecar::WHISPER,
+                "",
+                vad.1,
+                Device::Cpu,
+            ),
+            Role::Nemotron => (
+                kit.join("asr"),
+                vec![verify_model(&kit, model)?],
+                sidecar::NEMO,
+                model.1,
+                "",
+                Device::Cuda,
+            ),
+        };
+        let exe_hash = verify_native(&native)?;
         let child = spawn_worker(&native.join("murmurio-stt.exe"), &args)?;
         let mut stdout = child.stdout.try_clone()?;
         let mut stdin = child.stdin.try_clone()?;
@@ -127,7 +181,7 @@ impl Decoder {
         });
         thread::spawn(move || {
             loop {
-                let message = sidecar::read(&mut stdout);
+                let message = sidecar::read(&mut stdout, commit);
                 let failed = message.is_err();
                 if reply.send(message).is_err() || failed {
                     break;
@@ -135,6 +189,7 @@ impl Decoder {
             }
         });
         let mut decoder = Self {
+            role,
             child,
             input,
             messages,
@@ -144,7 +199,7 @@ impl Decoder {
         decoder.send(sidecar::load(
             worker,
             config.sources.first().map_or(Language::En, |s| s.language),
-            config.device,
+            device,
         ))?;
         let ready = decoder.messages.recv_timeout(Duration::from_secs(40))??;
         let Message::Ready {
@@ -165,9 +220,8 @@ impl Decoder {
                 && exe_hash == actual_exe,
             "recognizer identity mismatch"
         );
-        use murmurio_protocol::Backend;
         ensure!(
-            match config.device {
+            match device {
                 Device::Auto => true,
                 Device::Cpu => backend == Backend::Cpu,
                 Device::Cuda => backend == Backend::Cuda,
@@ -176,24 +230,42 @@ impl Decoder {
             "requested backend unavailable"
         );
         decoder.last_message = Instant::now();
-        Ok((decoder, Report::Ready { backend, adapter }))
+        Ok((decoder, backend, adapter))
     }
 
-    pub fn send(&self, bytes: Vec<u8>) -> Result<()> {
+    fn send(&self, bytes: Vec<u8>) -> Result<()> {
         self.input
             .try_send(bytes)
             .map_err(|_| anyhow!("worker write stalled"))
     }
 
-    pub fn step(&mut self, host: &mut Host, now_ms: i64) -> Result<()> {
+    fn poll(&mut self, host: &mut Host, now_ms: i64, asr: Option<&Pipe>) -> Result<()> {
         ensure!(!self.child.try_wait()?, "native worker stopped");
         for _ in 0..64 {
             match self.messages.try_recv() {
                 Ok(message) => {
                     self.last_message = Instant::now();
                     self.ping = None;
-                    if let Some(cancel) = host.handle(message?, now_ms)? {
-                        self.send(cancel)?;
+                    let message = message?;
+                    ensure!(
+                        match self.role {
+                            Role::Whisper => true,
+                            Role::Silero => matches!(
+                                message,
+                                Message::Opened(_)
+                                    | Message::Reset(_)
+                                    | Message::Vad { .. }
+                                    | Message::Pong
+                            ),
+                            Role::Nemotron => matches!(
+                                message,
+                                Message::Result { .. } | Message::Cancelled(_) | Message::Pong
+                            ),
+                        },
+                        "unexpected message for worker role"
+                    );
+                    if let Some(cancel) = host.handle(message, now_ms)? {
+                        asr.unwrap_or(self).send(cancel)?;
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
@@ -209,13 +281,57 @@ impl Decoder {
             self.send(sidecar::ping())?;
             self.ping = Some(Instant::now());
         }
-        host.tick(&mut |bytes| self.send(bytes))
+        Ok(())
     }
 }
 
-impl Drop for Decoder {
+impl Drop for Pipe {
     fn drop(&mut self) {
         let _ = self.child.kill();
+    }
+}
+
+impl Decoder {
+    pub fn launch(root: &Path, config: &Settings, worker: u64) -> Result<(Self, Report)> {
+        config.validate()?;
+        let streaming = config.model == Model::Nemotron;
+        let role = if streaming {
+            ensure!(
+                root.join("nemotron").symlink_metadata()?.file_attributes() & 0x400 == 0,
+                "linked test kit"
+            );
+            Role::Nemotron
+        } else {
+            Role::Whisper
+        };
+        let (recognizer, backend, mut adapter) = Pipe::launch(root, role, config, worker)?;
+        let vad = if streaming {
+            adapter = format!("Nemotron · {adapter}");
+            Some(Pipe::launch(root, Role::Silero, config, worker)?.0)
+        } else {
+            None
+        };
+        Ok((Self { recognizer, vad }, Report::Ready { backend, adapter }))
+    }
+
+    pub fn send(&self, bytes: Vec<u8>) -> Result<()> {
+        if let Some(vad) = &self.vad {
+            match bytes.get(4) {
+                Some(2 | 7) => return vad.send(bytes), // VAD / open
+                Some(4) => vad.send(bytes.clone())?,   // both reset, only Silero acknowledges
+                Some(3 | 5) => {}                      // decode / cancel
+                _ => bail!("unexpected host frame"),
+            }
+        }
+        self.recognizer.send(bytes)
+    }
+
+    pub fn step(&mut self, host: &mut Host, now_ms: i64) -> Result<()> {
+        if let Some(vad) = &mut self.vad {
+            vad.poll(host, now_ms, Some(&self.recognizer))?;
+        }
+        self.recognizer.poll(host, now_ms, None)?;
+        host.tick(&mut |bytes| self.send(bytes))
     }
 }
 
@@ -223,20 +339,27 @@ impl Drop for Decoder {
 pub fn replay(args: &[String]) -> Result<()> {
     ensure!(
         args.len() >= 2
-            && args[2..]
-                .iter()
-                .all(|a| matches!(a.as_str(), "--cpu" | "--small" | "--pt" | "--dual")),
-        "usage: replay ROOT WAV [--cpu] [--small] [--pt] [--dual]"
+            && args[2..].iter().all(|a| matches!(
+                a.as_str(),
+                "--cpu" | "--small" | "--pt" | "--dual" | "--nemotron"
+            )),
+        "usage: replay ROOT WAV [--cpu] [--small | --nemotron] [--pt] [--dual]"
     );
     let root = Path::new(&args[0]).canonicalize()?;
     let flag = |name: &str| args[2..].iter().any(|a| a == name);
+    ensure!(
+        !(flag("--nemotron") && (flag("--small") || flag("--cpu"))),
+        "Nemotron requires its CUDA model"
+    );
     let settings = Settings {
         device: if flag("--cpu") {
             Device::Cpu
         } else {
             Device::Cuda
         },
-        model: if flag("--small") {
+        model: if flag("--nemotron") {
+            Model::Nemotron
+        } else if flag("--small") {
             Model::Small
         } else {
             Model::Turbo
@@ -259,10 +382,9 @@ pub fn replay(args: &[String]) -> Result<()> {
     );
     let duration = wav.duration() as u64;
     let mut samples = wav.samples::<i16>();
-    let (mut decoder, ready) =
-        Decoder::launch(&root.join("native"), &root.join("models"), &settings, 1)?;
+    let (mut decoder, ready) = Decoder::launch(&root, &settings, 1)?;
     println!("{}", serde_json::to_string(&ready)?);
-    let mut host = Host::default();
+    let mut host = Host::for_model(settings.model);
     let count = if flag("--dual") { 2 } else { 1 };
     let streams = (0..count)
         .map(|slot| Stream {

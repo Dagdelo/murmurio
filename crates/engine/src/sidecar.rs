@@ -4,6 +4,7 @@ use murmurio_protocol::{Backend, Device, Language, MAX_STREAMS, MAX_TEXT, Model}
 use std::io::{Cursor, Read};
 
 pub const WHISPER: &str = "d1be6fde11ac6e0407606b4e42fe72d34add8037";
+pub const NEMO: &str = "abb0523d8c9cd47737ebf0f6cbe389e5537ff0f8";
 pub const SILERO: (&str, &str) = (
     "ggml-silero-v6.2.0.bin",
     "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
@@ -19,6 +20,10 @@ pub fn model_file(model: Model) -> (&'static str, &'static str) {
         Model::Small => (
             "ggml-small-q5_1.bin",
             "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+        ),
+        Model::Nemotron => (
+            "asr.gguf",
+            "3fc991d3badad7277c11030a7519832cddaf2057aafed6d4b25147e953a070b1",
         ),
     }
 }
@@ -245,7 +250,7 @@ impl Reader<'_> {
     }
 }
 
-pub fn read(stream: &mut impl Read) -> Result<Message> {
+pub fn read(stream: &mut impl Read, expected_commit: &str) -> Result<Message> {
     let mut size = [0; 4];
     stream.read_exact(&mut size).context("sidecar closed")?;
     let n = u32::from_le_bytes(size) as usize;
@@ -266,7 +271,9 @@ pub fn read(stream: &mut impl Read) -> Result<Message> {
             };
             let version = r.small()?;
             ensure!(
-                !version.is_empty() && r.small()? == WHISPER,
+                !version.is_empty()
+                    && r.small()? == expected_commit
+                    && (expected_commit != NEMO || version == "nemo-speech-asr 0.3.1"),
                 "unrecognized sidecar build"
             );
             let adapter = r.small()?;
@@ -372,11 +379,32 @@ mod tests {
         });
         bytes.extend(frame(0x86, |_| {}));
         let mut input = std::io::BufReader::with_capacity(1, bytes.as_slice());
-        let Message::Vad { spans, .. } = read(&mut input).unwrap() else {
+        let Message::Vad { spans, .. } = read(&mut input, WHISPER).unwrap() else {
             panic!()
         };
         assert_eq!(spans, [(start, start + 512)]);
-        assert!(matches!(read(&mut input).unwrap(), Message::Pong));
+        assert!(matches!(read(&mut input, WHISPER).unwrap(), Message::Pong));
+    }
+
+    #[test]
+    fn a_decoder_cannot_report_another_runtime_as_its_own() {
+        let ready = |version: &str, commit: &str| {
+            frame(0x81, |b| {
+                b.push(2);
+                b.extend(1_u64.to_le_bytes());
+                b.push(MAX_STREAMS as u8);
+                b.extend(13_u32.to_le_bytes());
+                for field in [version, commit, "CUDA0", "model", "", "worker"] {
+                    b.push(field.len() as u8);
+                    b.extend(field.as_bytes());
+                }
+            })
+        };
+        let current = ready("nemo-speech-asr 0.3.1", NEMO);
+        assert!(read(&mut current.as_slice(), NEMO).is_ok());
+        assert!(read(&mut current.as_slice(), WHISPER).is_err());
+        assert!(read(&mut ready("unexpected", NEMO).as_slice(), NEMO).is_err());
+        assert!(read(&mut ready("2.0.0", WHISPER).as_slice(), NEMO).is_err());
     }
 
     #[test]
@@ -387,7 +415,7 @@ mod tests {
             vec![2, 0, 0, 0, 0x86],
             vec![2, 0, 0, 0, 0x86, 0],
         ] {
-            assert!(read(&mut bad.as_slice()).is_err());
+            assert!(read(&mut bad.as_slice(), WHISPER).is_err());
         }
         assert_eq!(load(7, Language::En, Device::Cuda).last(), Some(&1));
     }

@@ -2,7 +2,7 @@
 use crate::sidecar::{Message, Request, Stream, Word};
 use crate::speech::{Agreement, Boundary, Gate, MS, reject};
 use anyhow::{Result, bail, ensure};
-use murmurio_protocol::{Language, MAX_STREAMS, RATE, Report, TurnKey};
+use murmurio_protocol::{Language, MAX_STREAMS, Model, RATE, Report, TurnKey};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -77,6 +77,7 @@ struct OpenTurn {
     key: TurnKey,
     timeline: Timeline,
     start: u64,
+    base: u64,
     agreement: Agreement,
     last_preview: u64,
     first_ms: Option<i64>,
@@ -102,12 +103,15 @@ struct Job {
 struct Pending {
     request: Request,
     job: Job,
+    samples: usize,
     since: Instant,
     cancelled: bool,
 }
 
 struct Track {
     stream: Stream,
+    streaming: bool,
+    submitted: Option<(u64, usize)>,
     lang: Language,
     timeline: Timeline,
     buffer: Ring,
@@ -169,6 +173,11 @@ impl Track {
                     key,
                     timeline: self.timeline,
                     start,
+                    // Keep one origin for all partials, the final, and retries after a worker restart.
+                    base: start
+                        .saturating_sub(200 * MS)
+                        .max(self.buffer.first())
+                        .max(self.previous_end),
                     agreement: Agreement::default(),
                     last_preview: start,
                     first_ms: None,
@@ -203,11 +212,7 @@ impl Track {
                 }
                 // A forced cut has no silence between turns. Material from a neighbouring
                 // turn must not become a second searchable copy under another ID.
-                let base = span
-                    .start
-                    .saturating_sub(200 * MS)
-                    .max(self.buffer.first())
-                    .max(self.previous_end);
+                let base = turn.base.max(self.buffer.first());
                 let end = if span.end - span.start >= crate::speech::MAX_SPEECH {
                     span.end
                 } else {
@@ -237,26 +242,37 @@ impl Track {
         let (Some(turn), Some(last)) = (&mut self.current, self.gate.last_speech()) else {
             return Ok(());
         };
-        let gap = preview_gap(turn.last_preview == turn.start, cost_ms, speaking);
-        if self.processed < turn.last_preview + gap * MS || self.processed >= last + 300 * MS {
-            return Ok(());
-        }
-        turn.last_preview = self.processed;
-        // A worker can be catching up after a restart. Do not preview unclassified future turns.
-        let earliest = self.processed.saturating_sub(6000 * MS);
-        turn.agreement.slide(earliest / MS);
-        let base = turn.agreement.window_start(turn.start).max(earliest);
-        if self.processed < base + 300 * MS {
-            return Ok(());
-        }
+        let (base, end, prompt) = if self.streaming {
+            // A partial must be a prefix of the final including its 200 ms of post-roll.
+            let end = self.processed.min(last + 200 * MS);
+            if !self.gate.enough_voice() || end < turn.last_preview + 160 * MS {
+                return Ok(());
+            }
+            (turn.base, end, String::new())
+        } else {
+            let gap = preview_gap(turn.last_preview == turn.start, cost_ms, speaking);
+            if self.processed < turn.last_preview + gap * MS || self.processed >= last + 300 * MS {
+                return Ok(());
+            }
+            // A worker can be catching up after a restart. Do not preview unclassified future turns.
+            let earliest = self.processed.saturating_sub(6000 * MS);
+            turn.agreement.slide(earliest / MS);
+            let base = turn.agreement.window_start(turn.start).max(earliest);
+            if self.processed < base + 300 * MS {
+                turn.last_preview = self.processed;
+                return Ok(());
+            }
+            (base, self.processed, turn.agreement.prompt())
+        };
+        turn.last_preview = end;
         self.preview = Some(Job {
             key: turn.key,
             timeline: turn.timeline,
             start: turn.start,
-            end: self.processed,
+            end,
             base,
-            pcm: self.buffer.slice(base, self.processed)?,
-            prompt: turn.agreement.prompt(),
+            pcm: self.buffer.slice(base, end)?,
+            prompt,
             final_turn: false,
             queued: Instant::now(),
             revision: 0,
@@ -279,7 +295,7 @@ impl Track {
         let end_ms = job.timeline.wall(job.end);
         let now_ms = now_ms + job.timeline.utc_offset_ms;
         let first = now_ms.checked_sub(start_ms).filter(|v| *v >= 0);
-        if words.is_empty() || reject(&text, no_speech) {
+        if (!self.streaming && words.is_empty()) || reject(&text, no_speech) {
             return job.final_turn.then_some(Report::Discard { key });
         }
         if job.final_turn {
@@ -308,11 +324,16 @@ impl Track {
             });
         }
         let turn = self.current.as_mut().filter(|t| t.key == key)?;
-        for word in &mut words {
-            word.start_ms += job.base / MS;
-            word.end_ms += job.base / MS;
-        }
-        let view = turn.agreement.update(words);
+        let view = if self.streaming {
+            // RNNT partials already describe the entire utterance and may revise earlier words.
+            (text, 0)
+        } else {
+            for word in &mut words {
+                word.start_ms += job.base / MS;
+                word.end_ms += job.base / MS;
+            }
+            turn.agreement.update(words)
+        };
         if view == turn.previous || view.0.trim().is_empty() {
             return None;
         }
@@ -339,6 +360,7 @@ fn preview_gap(first: bool, cost_ms: f64, speaking: usize) -> u64 {
 
 #[derive(Default)]
 pub struct Host {
+    streaming: bool,
     tracks: [Option<Track>; MAX_STREAMS],
     resetting: [Option<(Stream, Instant)>; MAX_STREAMS],
     finals: VecDeque<Job>,
@@ -350,6 +372,13 @@ pub struct Host {
 }
 
 impl Host {
+    pub fn for_model(model: Model) -> Self {
+        Self {
+            streaming: model == Model::Nemotron,
+            ..Self::default()
+        }
+    }
+
     pub fn open(
         &mut self,
         stream: Stream,
@@ -361,6 +390,8 @@ impl Host {
         ensure!(self.free(index), "slot still active");
         self.tracks[index] = Some(Track {
             stream,
+            streaming: self.streaming,
+            submitted: None,
             lang,
             timeline: Timeline {
                 origin_ms: start_ms,
@@ -419,7 +450,11 @@ impl Host {
                 && track
                     .current
                     .as_ref()
-                    .is_none_or(|turn| turn.start >= track.buffer.first()),
+                    .is_none_or(|turn| (if track.streaming {
+                        turn.base
+                    } else {
+                        turn.start
+                    }) >= track.buffer.first()),
             "ring overrun"
         );
         Ok(())
@@ -505,7 +540,7 @@ impl Host {
             return Ok(());
         };
         self.next_request += 1;
-        let t = self.tracks[job.key.slot as usize].as_ref().unwrap();
+        let t = self.tracks[job.key.slot as usize].as_mut().unwrap();
         let request = Request {
             stream: t.stream,
             id: self.next_request,
@@ -515,9 +550,23 @@ impl Host {
             language: t.lang,
         };
         let frame = request.decode(&job.prompt, &job.pcm)?;
+        // RNNT consumes only the suffix, including after a cancelled partial. A drain can add no samples.
+        let mut samples = job.pcm.len();
+        if t.streaming {
+            let prior = t
+                .submitted
+                .take()
+                .filter(|(id, _)| *id == request.utterance);
+            t.submitted = (!job.final_turn).then_some((request.utterance, samples));
+            if let Some((_, prefix)) = prior {
+                ensure!(samples >= prefix, "streaming window moved backwards");
+                samples -= prefix;
+            }
+        }
         self.running = Some(Pending {
             request,
             job,
+            samples,
             since: Instant::now(),
             cancelled: false,
         });
@@ -595,6 +644,7 @@ impl Host {
             t.sequence = 0;
             t.acknowledged = 0;
             t.preview = None;
+            t.submitted = None;
             opens.push(t.stream.open(t.sent));
         }
         opens
@@ -725,7 +775,7 @@ impl Host {
                         slot: request.stream.slot,
                         queue_ms: delay.as_millis() as u32,
                         decode_ms: elapsed.round() as u32,
-                        samples: pending.job.pcm.len(),
+                        samples: pending.samples,
                         depth: self.finals.len(),
                     }
                     .into(),

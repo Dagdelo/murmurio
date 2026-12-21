@@ -94,6 +94,7 @@ impl Source {
 pub enum Model {
     Turbo,
     Small,
+    Nemotron,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -142,6 +143,10 @@ impl Default for Settings {
 
 impl Settings {
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.model != Model::Nemotron || self.device == Device::Cuda,
+            "the Nemotron test requires CUDA"
+        );
         ensure!(
             matches!(self.audio_days, 0 | 1 | 7 | 30) && matches!(self.text_days, 1 | 7 | 30),
             "invalid retention"

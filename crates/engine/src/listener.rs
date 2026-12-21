@@ -439,7 +439,7 @@ fn launch(
         let launch = || {
             let image = std::env::current_exe()?;
             let root = image.parent().context("engine path")?;
-            Decoder::launch(&root.join("native"), &root.join("models"), &settings, id)
+            Decoder::launch(root, &settings, id)
         };
         let _ = tx.send(launch());
     });
@@ -472,7 +472,7 @@ pub fn run_session(service: Engine) -> Result<()> {
         next_scan: Instant::now(),
     };
     let mut delivery = Delivery::default();
-    let mut host = Host::default();
+    let mut host = Host::for_model(settings.model);
     let mut decoder: Option<Decoder> = None;
     let mut starting = None;
     let mut worker_id = 0;

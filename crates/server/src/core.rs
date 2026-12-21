@@ -78,6 +78,7 @@ pub struct Core {
     pub store: Store,
     pub policy: Policy,
     pub available: Vec<Source>,
+    pub nemotron: bool,
     pub access: Access,
     pub copies: Copies,
     pub playback: Option<Playback>,
@@ -117,6 +118,7 @@ impl Core {
             store,
             policy,
             available: Vec::new(),
+            nemotron: false,
             access: Access::default(),
             copies: Copies::default(),
             playback: None,
@@ -225,6 +227,7 @@ impl Core {
         Ok(json!({
             "epoch":self.epoch,"version":self.policy.version,"status":status,"reason":self.reason,
             "settings":self.policy.settings,"available":self.available,"active":active,
+            "nemotron":self.nemotron,
             "retained_audio_days":self.policy.retained_audio_days,
             "store":self.store.state()?,"rows":rows,"previews":previews,
             "backend":lease.and_then(|l|l.backend),"adapter":lease.and_then(|l|l.adapter.as_ref())
@@ -293,6 +296,10 @@ impl Core {
 
     fn start(&mut self, explicit: bool) -> Result<()> {
         ensure!(
+            self.policy.settings.model != Model::Nemotron || self.nemotron,
+            "Nemotron kit unavailable"
+        );
+        ensure!(
             self.policy.listening && !self.policy.settings.sources.is_empty(),
             "select at least one source"
         );
@@ -346,6 +353,10 @@ impl Core {
 
     pub fn resume(&mut self) -> Result<()> {
         ensure!(
+            self.policy.settings.model != Model::Nemotron || self.nemotron,
+            "Nemotron kit unavailable"
+        );
+        ensure!(
             self.paused() && self.access.unlocked && !self.policy.settings.sources.is_empty(),
             "not ready"
         );
@@ -373,6 +384,10 @@ impl Core {
     pub fn configure(&mut self, settings: Settings) -> Result<()> {
         ensure!(self.paused(), "pause before changing sources");
         settings.validate()?;
+        ensure!(
+            settings.model != Model::Nemotron || self.nemotron,
+            "Nemotron kit unavailable"
+        );
         for s in &settings.sources {
             ensure!(
                 self.available
@@ -482,6 +497,12 @@ impl Core {
                 let Report::Fault { reason } = serde_json::from_slice(&bytes)? else {
                     return Err(anyhow!("invalid engine control"));
                 };
+                // The local supervisor pauses after a fault. Keep the recovery action visible.
+                if self.policy.settings.model == Model::Nemotron
+                    && matches!(reason, Fault::ModelUnavailable | Fault::WorkerStalled)
+                {
+                    self.nemotron = false;
+                }
                 self.reason = Some(match reason {
                     Fault::ModelUnavailable => {
                         "Model or backend unavailable. Check the verified package and device."
@@ -608,6 +629,10 @@ impl Core {
         match report {
             Report::Ready { backend, adapter } => {
                 ensure!(
+                    config.model != Model::Nemotron || backend == Backend::Cuda,
+                    "unexpected Nemotron backend"
+                );
+                ensure!(
                     adapter.len() <= 255 && !adapter.contains(char::is_control),
                     "invalid device name"
                 );
@@ -646,7 +671,9 @@ impl Core {
             } => {
                 let class = class_of(source(slot)?);
                 ensure!(
-                    samples > 0 && samples <= murmurio_protocol::MAX_TURN && depth <= 64,
+                    (samples > 0 || config.model == Model::Nemotron)
+                        && samples <= murmurio_protocol::MAX_TURN
+                        && depth <= 64,
                     "invalid timing"
                 );
                 record(&mut self.store, Metric::Queue, Some(queue_ms as f64), class);
@@ -659,7 +686,7 @@ impl Core {
                 record(
                     &mut self.store,
                     Metric::Rtf,
-                    Some(decode_ms as f64 * 16.0 / samples as f64),
+                    (samples > 0).then(|| decode_ms as f64 * 16.0 / samples as f64),
                     class,
                 );
                 record(
@@ -873,6 +900,7 @@ fn profile(model: Model, backend: Backend) -> Profile {
         (Model::Small, Backend::Cuda) => Profile::SmallCuda,
         (Model::Small, Backend::Vulkan) => Profile::SmallVulkan,
         (Model::Small, Backend::Cpu) => Profile::SmallCpu,
+        (Model::Nemotron, _) => Profile::NemotronCuda,
     }
 }
 
