@@ -3,6 +3,9 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
+mod glossary;
+pub use glossary::Glossary;
+
 pub const RATE: usize = 16_000;
 pub const MAX_STREAMS: usize = 9;
 pub const MAX_TURN: usize = RATE * 16;
