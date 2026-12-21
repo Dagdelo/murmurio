@@ -38,21 +38,25 @@ function line(turn, history) {
   if (tab) source.append(element('small', tab))
   const words = element('td', turn.text ?? 'Text unavailable', 'text')
   words.lang = turn.language
+  const select = row.insertCell()
+  if (turn.final_seq != null && turn.text) {
+    const input = element('input')
+    input.type = 'checkbox'
+    input.value = turn.id
+    input.turn = turn
+    input.setAttribute('aria-label', 'Select ' + turn.source + ' at ' + time.title)
+    select.append(input)
+    row.title = 'Click to copy · Ctrl + click to toggle · Shift + click for a range · Ctrl + C to copy the selection'
+  }
   if (history) {
     source.append(element('small', language(turn.language)))
     row.append(time, source, words)
   } else {
-    const select = element('td')
     if (turn.final_seq == null) {
       row.className = 'preview'
       words.append(element('small', 'Preview'))
-    } else if (turn.text) {
-      const input = element('input')
-      input.type = 'checkbox'
-      input.setAttribute('aria-label', 'Select ' + turn.source + ' at ' + time.title)
-      select.append(input)
     }
-    row.append(select, time, source, element('td', language(turn.language), 'language'), words)
+    row.append(time, source, element('td', language(turn.language), 'language'), words)
   }
   return row
 }
@@ -67,40 +71,88 @@ function options(selector, sources, all) {
   if (sources.has(selected)) field.value = selected
 }
 
-export function transcripts({ api, run, copy, show, signal, openPassage }) {
+function rowSelection(body, button, clear, copy, changed) {
   const selected = new Map()
+  const region = body.closest('.scroll')
+  let anchor
+
+  function sync() {
+    for (const box of body.querySelectorAll('input')) box.checked = selected.has(box.value)
+    button.disabled = !selected.size
+    button.textContent = selected.size ? 'Copy selected · ' + selected.size : 'Copy selected'
+    clear.hidden = !selected.size
+    changed()
+  }
+  function reset() {
+    selected.clear()
+    anchor = undefined
+    sync()
+  }
+  function copyRows(immediate) {
+    if (selected.size) copy('selected', 'Selected lines', { selected: Array.from(selected.values(), selection) }, immediate)
+  }
+  button.onclick = () => copyRows(false)
+  clear.onclick = reset
+  body.onmousedown = event => {
+    if (event.button === 0 && event.shiftKey && !event.target.closest('button')) event.preventDefault()
+  }
+  body.onclick = event => {
+    if (event.target.closest('button') || event.altKey) return
+    const box = event.target.closest('tr')?.querySelector('input')
+    if (!box) return
+    const toggle = event.ctrlKey || event.metaKey
+    const plain = !toggle && !event.shiftKey && event.target !== box
+    if (plain && !getSelection().isCollapsed) return
+    if (!plain) box.focus({ preventScroll: true })
+    else region.focus({ preventScroll: true })
+    if (event.shiftKey) {
+      const boxes = [...body.querySelectorAll('input')]
+      const start = boxes.findIndex(item => item.value === anchor)
+      const end = boxes.indexOf(box)
+      if (!toggle) selected.clear()
+      if (start < 0) anchor = box.value
+      const from = start < 0 ? end : start
+      for (const item of boxes.slice(Math.min(from, end), Math.max(from, end) + 1)) {
+        selected.set(item.value, item.turn)
+      }
+    } else {
+      anchor = box.value
+      if (plain) selected.clear()
+      if (selected.has(box.value)) selected.delete(box.value)
+      else selected.set(box.value, box.turn)
+    }
+    sync()
+    if (plain) copyRows(true)
+  }
+  region.onkeydown = event => {
+    if (event.target !== region && !event.target.matches('input[type=checkbox]')) return
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c' && !event.shiftKey && !event.altKey &&
+        selected.size && getSelection().isCollapsed) {
+      event.preventDefault()
+      copyRows(true)
+    }
+  }
+  return { selected, reset }
+}
+
+export function transcripts({ api, run, copy, show, signal, openPassage }) {
   const lines = $('#lines')
+  const { selected } = rowSelection(lines, $('#copySelected'), $('#clearSelected'), copy, draw)
+  const history = rowSelection($('#results'), $('#copyHistory'), $('#clearHistory'), copy, () => {
+    $('#copyHistory').hidden = $('#copyHistory').disabled
+  })
   const scroller = $('#live .scroll')
   const mounted = new Map()
   let frozen = false
   let seen = 0
-  let anchor
   let snapshot
   let sourceKey
 
   function buttons() {
-    $('#copySelected').disabled = !selected.size
-    $('#copySelected').textContent = selected.size ? 'Copy selected · ' + selected.size : 'Copy selected'
-    $('#clearSelected').hidden = !selected.size
     $('#freeze').textContent = frozen ? 'Resume updates' : 'Pause updates'
     $('#latest').hidden = !frozen
     const count = Math.max(0, snapshot.store.high_water - seen)
     $('#following').textContent = frozen ? count + ' newer lines' : 'Following live'
-  }
-
-  function check(event) {
-    const items = [...lines.querySelectorAll('input')]
-    const start = items.indexOf(anchor)
-    const end = items.indexOf(event.target)
-    const range = event.shiftKey && start >= 0 ? items.slice(Math.min(start, end), Math.max(start, end) + 1) : [event.target]
-    for (const input of range) {
-      const current = mounted.get(input.value).turn
-      input.checked = event.target.checked
-      if (input.checked) selected.set(current.id, current)
-      else selected.delete(current.id)
-    }
-    anchor = event.target
-    draw()
   }
 
   function draw() {
@@ -129,11 +181,7 @@ export function transcripts({ api, run, copy, show, signal, openPassage }) {
           turn.final_seq !== item.turn.final_seq || item.pending !== pending) {
         node = line(turn, false)
         const input = node.querySelector('input')
-        if (input) {
-          input.value = id
-          input.checked = selected.has(id)
-          input.onclick = check
-        }
+        if (input) input.checked = selected.has(id)
         if (pending) node.lastChild.append(element('small', 'Correction pending · deselect to see latest'))
         const focused = item?.node.contains(document.activeElement)
         item?.node.replaceWith(node)
@@ -202,19 +250,6 @@ export function transcripts({ api, run, copy, show, signal, openPassage }) {
   }
   $('#freeze').onclick = () => frozen ? $('#latest').click() : freeze()
   $('#source').onchange = $('#language').onchange = draw
-  $('#clearSelected').onclick = () => {
-    selected.clear()
-    anchor = undefined
-    for (const input of lines.querySelectorAll('input')) input.checked = false
-    draw()
-  }
-  $('#copySelected').onclick = () => copy('selected', 'Selected lines', { selected: Array.from(selected.values(), selection) })
-  lines.onkeydown = event => {
-    if (event.ctrlKey && event.key === 'c' && selected.size && getSelection().isCollapsed && event.target.matches('input[type=checkbox]')) {
-      event.preventDefault()
-      $('#copySelected').click()
-    }
-  }
   $('#copyNew').onclick = () => copy('new', 'New lines · all sources')
   $('#copyAll').onclick = () => copy('all', 'All retained lines · all sources')
   $('#copySource').onclick = () => {
@@ -237,6 +272,7 @@ export function transcripts({ api, run, copy, show, signal, openPassage }) {
     const results = $('#results')
     const empty = $('#noResults')
     results.replaceChildren()
+    history.reset()
     empty.hidden = false
     empty.textContent = 'Searching…'
     $('#next').disabled = $('#prev').disabled = $('#copyResults').disabled = true

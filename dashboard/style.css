@@ -100,6 +100,7 @@ thead { position: sticky; top: 0; color: var(--muted); background: #f5f8fa; z-in
 td, th { padding: .8rem .9rem; border-bottom: 1px solid #e5ebef; vertical-align: top }
 th { white-space: nowrap; padding-block: .65rem; font-size: .8125rem; font-weight: 600 }
 tr:hover td { background: #f6f9fb }
+.transcript tr:has(input) { cursor: pointer }
 tr:has(:checked) td, tr.anchor td { background: #e2f6f0 }
 .time { white-space: nowrap; color: var(--muted); font: .8rem/1.75 Consolas, monospace; width: 1% }
 .time small, .source small { display: block }
@@ -109,8 +110,8 @@ tr:has(:checked) td, tr.anchor td { background: #e2f6f0 }
 .text { white-space: pre-wrap; font-size: 1rem; line-height: 1.52 }
 .text small { display: block; color: #975000; font-weight: 600 }
 .preview { color: var(--muted); font-style: italic }
-#live th:first-child, #history th:last-child { width: 1% }
-#live td:first-child { padding-right: .1rem }
+.transcript th:first-child, #history th:last-child { width: 1% }
+.transcript td:first-child { padding-right: .1rem }
 .empty { text-align: center; color: var(--muted); padding: clamp(2rem,9vh,7rem) .8rem; white-space: pre-line }
 .empty strong { display: block; color: var(--ink); margin-bottom: .4rem; font-size: 1.13rem }
 .empty svg { display: block; margin: 0 auto .75rem; width: 2rem; height: 2rem; color: var(--teal) }

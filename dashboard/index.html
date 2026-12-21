@@ -113,13 +113,15 @@
           </search>
           <div class="scroll" tabindex="0" role="region" aria-label="Search results">
             <table class="transcript">
-              <thead><tr><th scope="col">Local time</th><th scope="col">Source</th><th scope="col">Transcript</th><th scope="col" aria-label="Actions"></th></tr></thead>
+              <thead><tr><th scope="col" aria-label="Select"></th><th scope="col">Local time</th><th scope="col">Source</th><th scope="col">Transcript</th><th scope="col" aria-label="Actions"></th></tr></thead>
               <tbody id="results"></tbody>
             </table>
             <p class="empty" id="noResults"></p>
           </div>
           <footer>
             <button id="copyResults"><svg aria-hidden="true"><use href="#copy"/></svg>Copy results…</button>
+            <button id="copyHistory" hidden disabled>Copy selected</button>
+            <button id="clearHistory" hidden>Clear selection</button>
             <span id="page" class="push"></span>
             <button id="prev">Previous</button><button id="next">Next</button>
           </footer>

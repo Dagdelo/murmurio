@@ -367,7 +367,10 @@ async function connect(code) {
     notice('Settings saved.')
   }
 
-  function copy(scope, title, fields = {}) {
+  let copying
+  function copy(scope, title, fields = {}, immediate = false) {
+    copying?.abort()
+    const pending = copying = new AbortController()
     const dialog = $('#clipboard')
     $('#scopes').close()
     const write = $('#write')
@@ -378,16 +381,21 @@ async function connect(code) {
     feedback.textContent = text.value = ''
     write.disabled = true
     write.textContent = 'Copy'
-    const pending = new AbortController()
     const options = { signal: pending.signal }
-    dialog.onclose = () => {
+    function reset() {
       pending.abort()
       text.value = ''
       write.onclick = null
     }
-    if (!dialog.open) dialog.showModal()
+    function preview() {
+      if (!dialog.open) dialog.showModal()
+    }
+    dialog.onclose = reset
+    if (!immediate) preview()
     run(async () => {
       const plan = await api('/copy', { scope, ...fields, offset_minutes: -new Date().getTimezoneOffset() }, options)
+      const direct = immediate && scope === 'selected' && plan.parts === 1 && !plan.more
+      if (!direct) preview()
       const count = plan.count + (plan.count === 1 ? ' line' : ' lines')
       $('#summary').textContent = count + (plan.count ? ' · ' + stamp(plan.start_ms) + ' to ' + stamp(plan.end_ms) : '') +
         (plan.more || fields.from_seq ? '\nFinals ' + plan.from_seq + ' to ' + plan.through_seq + ' of ' + plan.high_water + (plan.more ? '. More ranges remain.' : '.') : '') +
@@ -402,16 +410,18 @@ async function connect(code) {
         text.value = part.text
         write.disabled = false
         write.textContent = plan.parts > 1 ? 'Copy part ' + (index + 1) + ' of ' + plan.parts : 'Copy'
-        write.focus()
+        if (dialog.open) write.focus()
       }
-      write.onclick = () => run(async () => {
+      async function writePart() {
         checkPrivacy(plan.privacy)
-        if (!dialog.open) return
+        if (pending.signal.aborted || (!direct && !dialog.open)) return
         write.disabled = true
         if (!written) {
           try {
             await navigator.clipboard.writeText(text.value)
           } catch {
+            if (!active() || pending.signal.aborted) return
+            preview()
             feedback.textContent = 'Clipboard blocked. Press Ctrl+C to copy manually. Copy new will stay unchanged.'
             text.focus()
             text.select()
@@ -420,12 +430,13 @@ async function connect(code) {
           }
           written = true
         }
-        if (!active() || !dialog.open) return
+        if (!active() || pending.signal.aborted || (!direct && !dialog.open)) return
         let ack
         try {
           ack = await api(path + '/ack', { index }, options)
         } catch (error) {
           if (pending.signal.aborted || !active()) return
+          preview()
           if (error.status === 409) {
             feedback.textContent = 'Copied, progress unconfirmed. The preview expired or changed. Prepare a fresh copy.'
             return
@@ -448,7 +459,8 @@ async function connect(code) {
             }
             write.focus()
           } else {
-            dialog.close()
+            if (dialog.open) dialog.close()
+            else reset()
             notice('Copied ' + count + '.')
           }
         } else {
@@ -457,8 +469,10 @@ async function connect(code) {
           feedback.textContent = 'Part ' + index + ' copied. Paste before copying the next part.'
           await prepare()
         }
-      })
+      }
+      write.onclick = () => run(writePart)
       await prepare()
+      if (direct) await writePart()
     })
   }
 
