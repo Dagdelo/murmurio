@@ -2,7 +2,13 @@ import { $, transcripts, element, icon, language, selection, stamp, tabLabel } f
 import { metrics } from './metrics.js'
 
 const base = '/api/v1'
-const offline = 'Disconnected · capture status unknown. Use Stop in the Windows tray to stop recording.'
+const localTest = document.body.hasAttribute('data-local-test')
+const newCode = localTest ? 'Press Enter in the MurmurIO Test terminal for a new code.' : 'Get a fresh code from the tray.'
+const offline = 'Disconnected · capture status unknown. ' + (localTest ?
+  'Type Q and press Enter in the MurmurIO Test terminal to quit.' : 'Use Stop in the Windows tray to stop recording.')
+if (localTest) {
+  $('#pairHint').textContent = 'Use Alt + Tab to find the MurmurIO Test terminal. Press Enter there and type the latest 10-digit code here within 60 seconds.'
+}
 let token
 let session
 let page = 'live'
@@ -13,6 +19,11 @@ for (let x = 0; x < 480; x += 6) {
   line.setAttribute('d', 'M' + x + ' ' + (55 - height) + 'v' + 2 * height)
   line.setAttribute('opacity', .4 + height / 65)
   $('#art').append(line)
+}
+
+function lockNotice(settings) {
+  if (localTest) return 'The test ends when Windows locks.'
+  return settings.lock_capture ? 'Continue on lock.' : 'Pause on lock.'
 }
 
 function clear(message = '', signOut = false) {
@@ -97,7 +108,7 @@ async function connect(code) {
     })
     request.throwIfAborted()
     if (response.status === 401 && token) {
-      clear('Access ended. Get a fresh code from the tray.', true)
+      clear('Access ended. ' + newCode, true)
       cancelled()
     }
     const wav = options.audio && response.ok
@@ -315,7 +326,7 @@ async function connect(code) {
       row.append(label, locale)
       return row
     })
-    $('#available').replaceChildren(...(list.length ? list : ['No inputs found. Check the tray agent and refresh sources.']))
+    $('#available').replaceChildren(...(list.length ? list : ['No inputs found. Connect a microphone or play audio in an app, then refresh sources.']))
     updateChromeOption()
   }
 
@@ -343,7 +354,7 @@ async function connect(code) {
       (settings.audio_days && settings.audio_days < state.retained_audio_days)
     const effect = 'Current sources\n' + scope(current) + '\n\nNew sources\n' + scope(settings) +
       '\n\n' + $('#model').selectedOptions[0].text + ' · ' + $('#device').selectedOptions[0].text +
-      '\nCurrent audio window · ' + days(state.retained_audio_days) + '\n' + retention(settings) + '\n' + (settings.lock_capture ? 'Continue' : 'Pause') + ' on lock.' +
+      '\nCurrent audio window · ' + days(state.retained_audio_days) + '\n' + retention(settings) + '\n' + lockNotice(settings) +
       (settings.chrome_titles ? '\n\n' + $('#titleHint').textContent :
         current.chrome_titles ? '\n\nStop saving new Chrome titles. Existing titles remain in History.' : '') +
       (shorter ? '\n\nShorter retention can permanently delete older records.' : '')
@@ -570,6 +581,11 @@ async function connect(code) {
   function mount() {
     $('#gate').hidden = true
     $('#root').replaceChildren($('#panel').content.cloneNode(true))
+    if (localTest) {
+      const lock = $('#lock_capture')
+      lock.disabled = true
+      lock.closest('label').replaceChildren(lock, ' This test ends when Windows locks.')
+    }
     dashboard = transcripts({ api, run, copy, show, signal, openPassage })
     charts = metrics(api, signal)
     for (const button of document.querySelectorAll('nav button')) button.onclick = () => show(button.dataset.page)
@@ -596,7 +612,7 @@ async function connect(code) {
         const settings = state.settings
         const version = state.version
         const effect = scope(settings) + '\n\n' + effectiveRetention() + '\n' +
-          (settings.lock_capture ? 'Continue' : 'Pause') + ' on lock. Closing the dashboard does not stop recording.'
+          lockNotice(settings) + (localTest ? ' Closing this dashboard also ends the test.' : ' Closing the dashboard does not stop recording.')
         if (await ask('Start capture?', effect, 'Start capture')) {
           if (state.version !== version) return notice('Settings changed. Check the sources and start again.')
           await control('resume', version)
@@ -627,6 +643,6 @@ async function connect(code) {
   } catch (error) {
     if (!active()) return
     clear(token ? offline : error.status === 429 ? 'Too many attempts. Try again in a minute.' :
-      'Pairing failed. Get a fresh code from the tray and try again.')
+      'Pairing failed. ' + newCode)
   }
 }
