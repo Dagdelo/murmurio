@@ -284,6 +284,9 @@ async fn only_the_paired_origin_can_control_the_service() -> Result<()> {
     let (commands, _guard) = mpsc::sync_channel(32);
     let mut core = Core::new(dir.path(), dir.path(), commands)?;
     owner(&mut core)?;
+    core.resume()?;
+    let version = core.policy.version;
+    let generation = core.policy.store_generation.clone();
     let code = core.access.issue()?;
     let (tx, rx) = mpsc::sync_channel::<web::Call>(8);
     let host = "murmurio-test.localhost:47321";
@@ -334,6 +337,62 @@ async fn only_the_paired_origin_can_control_the_service() -> Result<()> {
         .status(),
         409
     );
+    let path = "/api/v1/copy-format";
+    let saved = json!({"timestamp":"HH:mm","aliases":{"mic":"Eu"}});
+    for method in ["GET", "PUT"] {
+        assert_eq!(
+            call(method, path, origin, "", saved.clone())
+                .await?
+                .status(),
+            401
+        );
+    }
+    let res = call("GET", path, origin, token, Value::Null).await?;
+    let initial: Value = serde_json::from_slice(&to_bytes(res.into_body(), 512).await?)?;
+    assert_eq!(
+        initial,
+        json!({"timestamp":"YYYY-MM-DD HH:mm:ss Z","aliases":{}})
+    );
+    let res = call(
+        "PUT",
+        path,
+        origin,
+        token,
+        json!({"previous":initial,"format":{"timestamp":"HH:mm","aliases":{"mic":" Eu "}}}),
+    )
+    .await?;
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&to_bytes(res.into_body(), 512).await?)?,
+        saved
+    );
+    let res = call(
+        "PUT",
+        path,
+        origin,
+        token,
+        json!({"previous":initial,"format":{"timestamp":"HH","aliases":{}}}),
+    )
+    .await?;
+    assert_eq!(res.status(), 409);
+    let res = call(
+        "PUT",
+        path,
+        origin,
+        token,
+        json!({"previous":saved,"format":{"timestamp":"X","aliases":{}}}),
+    )
+    .await?;
+    assert_eq!(res.status(), 400);
+    let res = call("GET", path, origin, token, Value::Null).await?;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&to_bytes(res.into_body(), 512).await?)?,
+        saved
+    );
+    let reopened = policy::Policy::open(dir.path(), generation)?;
+    assert!(reopened.listening);
+    assert_eq!(reopened.version, version);
+    assert_eq!(json!(reopened.copy_format), saved);
     assert_eq!(
         call("DELETE", session, origin, token, Value::Null)
             .await?
