@@ -1,8 +1,10 @@
 use crate::clipboard::CopyFormat;
 use anyhow::{Result, ensure};
-use murmurio_protocol::Settings;
+use murmurio_protocol::{Glossary, Settings};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::Path};
+
+const MAX_POLICY: usize = 128 * 1024;
 
 /// Listening requires both a committed policy and the owner agent's local latch.
 #[derive(Clone, Serialize, Deserialize)]
@@ -12,6 +14,8 @@ pub struct Policy {
     pub settings: Settings,
     #[serde(default, skip_serializing_if = "CopyFormat::is_default")]
     pub copy_format: CopyFormat,
+    #[serde(default, skip_serializing_if = "Glossary::is_empty")]
+    pub glossary: Glossary,
     pub listening: bool,
     // Disabling new clips never silently purges previously recorded speech.
     pub retained_audio_days: u32,
@@ -26,6 +30,7 @@ impl Policy {
                 version: 1,
                 settings: Settings::default(),
                 copy_format: CopyFormat::default(),
+                glossary: Glossary::default(),
                 listening: false,
                 retained_audio_days: 30,
                 store_generation: generation,
@@ -34,7 +39,10 @@ impl Policy {
             return Ok(policy);
         }
         let meta = path.symlink_metadata()?;
-        ensure!(meta.is_file() && meta.len() <= 64 * 1024, "invalid policy");
+        ensure!(
+            meta.is_file() && meta.len() <= MAX_POLICY as u64,
+            "invalid policy"
+        );
         let mut policy: Self = serde_json::from_slice(&fs::read(path)?)?;
         ensure!(
             policy.store_generation == generation
@@ -44,6 +52,7 @@ impl Policy {
         );
         policy.settings.validate()?;
         policy.copy_format.normalize()?;
+        policy.glossary.normalize()?;
         // A failed restrictive write must never become an implicit start after reboot.
         if directory.join("pause.pending").try_exists()? {
             policy.listening = false;
@@ -54,6 +63,8 @@ impl Policy {
     }
 
     pub fn save(&self, directory: &Path) -> Result<()> {
+        let bytes = serde_json::to_vec(self)?;
+        ensure!(bytes.len() <= MAX_POLICY, "policy too large");
         let intent = directory.join("pause.pending");
         if !self.listening {
             let marker = fs::File::options()
@@ -69,7 +80,7 @@ impl Policy {
         let temp = directory.join(format!("policy-{}.tmp", crate::random_id()?));
         let mut file = fs::File::create_new(&temp)?;
         let saved = (|| -> Result<()> {
-            file.write_all(&serde_json::to_vec(self)?)?;
+            file.write_all(&bytes)?;
             file.sync_all()?;
             drop(file);
             replace(&temp, &dest)?;
@@ -123,6 +134,7 @@ mod tests {
         let bytes = fs::read(tmp.path().join("policy.json"))?;
         let legacy: serde_json::Value = serde_json::from_slice(&bytes)?;
         assert!(legacy.get("copy_format").is_none());
+        assert!(legacy.get("glossary").is_none());
         let policy = Policy::open(tmp.path(), "store".into())?;
         assert!(policy.copy_format.is_default());
         Ok(())
