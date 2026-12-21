@@ -169,6 +169,10 @@
             <label for="device">Processor <select id="device"><option value="auto">Automatic</option><option value="cuda">CUDA</option><option value="gpu">GPU</option><option value="cpu">CPU</option></select></label>
             <p id="modelHint" role="status" hidden></p>
             <label><input type="checkbox" id="lock_capture"> Continue recording while Windows is locked</label>
+            <div id="glossaryRow">
+              <button type="button" id="editGlossary" aria-haspopup="dialog" aria-describedby="glossarySummary">Glossary…</button>
+              <small id="glossarySummary"></small>
+            </div>
           </fieldset>
           <fieldset>
             <legend>Local retention</legend>
@@ -187,6 +191,35 @@
     <button id="copyAll">Copy all…</button>
     <form method="dialog"><label>Source <select id="oneSource"></select></label>
       <button type="button" id="copySource">Copy source…</button><button>Cancel</button>
+    </form>
+  </dialog>
+  <dialog id="glossary" aria-labelledby="glossaryTitle" aria-describedby="glossaryIntro">
+    <h1 id="glossaryTitle">Transcription glossary</h1>
+    <p id="glossaryIntro">Help the model recognize names and technical terms. Hints can cause false matches. They never replace transcript text.</p>
+    <form id="glossaryForm" autocomplete="off" method="post">
+      <div id="glossaryFields" hidden>
+        <label for="glossaryEnabled"><input type="checkbox" id="glossaryEnabled" aria-describedby="glossaryPrivacy"> Use glossary</label>
+        <small id="glossaryPrivacy">Terms are saved only on this PC. Turning the glossary off keeps them. Empty a list and save to clear it.</small>
+        <p id="glossaryRules">Enter one phrase per line, up to 100 per language. Put the most important first.</p>
+        <div id="glossaryLists">
+          <div>
+            <label for="glossaryEn">English</label>
+            <textarea id="glossaryEn" rows="5" spellcheck="false" autocorrect="off" aria-describedby="glossaryRules countEn" aria-errormessage="glossaryStatus"></textarea>
+            <small id="countEn"></small>
+          </div>
+          <div>
+            <label for="glossaryPt">Portuguese</label>
+            <textarea id="glossaryPt" rows="5" lang="pt" spellcheck="false" autocorrect="off" aria-describedby="glossaryRules countPt" aria-errormessage="glossaryStatus"></textarea>
+            <small id="countPt"></small>
+          </div>
+        </div>
+        <small>When enabled, Nemotron uses every term in the source language. Whisper uses the first whole phrases that fit in 200 UTF-8 bytes, including separators.</small>
+      </div>
+      <p id="glossaryStatus" role="status"></p>
+      <footer>
+        <button type="button" id="cancelGlossary" commandfor="glossary" command="close">Cancel</button>
+        <button class="primary" id="saveGlossary" disabled>Save glossary</button>
+      </footer>
     </form>
   </dialog>
   <dialog id="format" aria-labelledby="formatTitle">

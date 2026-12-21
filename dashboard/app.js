@@ -26,6 +26,29 @@ function lockNotice(settings) {
   return settings.lock_capture ? 'Continue on lock.' : 'Pause on lock.'
 }
 
+function glossaryTerms(text) {
+  const unique = new Map()
+  const encoder = new TextEncoder()
+  let bytes = 0
+  let whisper = 0
+  for (const [i, line] of text.split('\n').entries()) {
+    const term = line.trim().normalize('NFC')
+    if (!term) continue
+    const length = encoder.encode(term).length
+    if (length > 200 || [...term].length > 80) return { error: 'Shorten line ' + (i + 1) + ' to 80 characters and 200 UTF-8 bytes or fewer.' }
+    if (!/[\p{Alphabetic}\p{N}]/u.test(term) || /[\p{Cc}\p{Cs}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(term)) {
+      return { error: 'Line ' + (i + 1) + ' needs a letter or number and no control or direction marks.' }
+    }
+    const key = term.toLowerCase()
+    if (unique.has(key)) continue
+    unique.set(key, term)
+    bytes += length
+    if (unique.size > 100 || bytes > 8192) return { error: 'Use up to 100 distinct phrases and 8,192 UTF-8 bytes.' }
+    if (bytes + 2 * (unique.size - 1) <= 200) whisper = unique.size
+  }
+  return { terms: [...unique.values()], whisper }
+}
+
 function clear(message = '', signOut = false) {
   session?.abort()
   session = null
@@ -75,6 +98,7 @@ async function connect(code) {
   let state
   let dashboard
   let charts
+  let updateGlossary
   let updating = false
   let dirty = false
   let busy = false
@@ -199,7 +223,7 @@ async function connect(code) {
       $('#clipboard').close()
       notice('A transcript changed. Prepare a fresh copy to include the correction.')
     }
-    // A pause changes the policy version but leaves an open settings draft valid.
+    // Pausing or saving a glossary leaves an open settings draft valid.
     if (savedVersion === state.version && state.retained_audio_days === next.retained_audio_days &&
         JSON.stringify(state.settings) === JSON.stringify(next.settings)) savedVersion = next.version
     state = next
@@ -210,6 +234,7 @@ async function connect(code) {
       $('#status').dataset.state = status
     }
     updateModel()
+    updateGlossary()
     const recovery = missingModel(settings.model) ? unavailable : settings.model === 'nemotron' && status === 'fault' ?
       'Pause capture, then choose a Whisper model in Settings.' : ''
     $('#reason').textContent = [reason, recovery, store.pressure ? 'Storage space is low.' : ''].filter(Boolean).join('\n')
@@ -398,6 +423,130 @@ async function connect(code) {
     loadSettings()
     show('live')
     notice('Settings saved.')
+  }
+
+  function glossaryEditor() {
+    const edit = $('#editGlossary')
+    const dialog = $('#glossary')
+    const form = $('#glossaryForm')
+    const fields = $('#glossaryFields')
+    const enabled = $('#glossaryEnabled')
+    const status = $('#glossaryStatus')
+    const submit = $('#saveGlossary')
+    const cancel = $('#cancelGlossary')
+    const lists = [['en', $('#glossaryEn'), $('#countEn')], ['pt', $('#glossaryPt'), $('#countPt')]]
+    let request
+    let version
+
+    function message(text, error = true) {
+      status.classList.toggle('error', error)
+      if (status.textContent !== text) status.textContent = text
+    }
+
+    function stale() {
+      submit.disabled = enabled.disabled = true
+      for (const [, field] of lists) field.readOnly = true
+      message('Capture or settings changed. Close and reopen the glossary while paused to load the latest terms.')
+    }
+
+    function update() {
+      const g = state.glossary
+      $('#glossaryRow').hidden = !g
+      if (!g) return
+      const paused = state.status === 'paused'
+      edit.disabled = !paused
+      const counts = g.en || g.pt ? 'English ' + g.en + ' (Whisper fits ' + g.whisper_en + ') · Portuguese ' +
+        g.pt + ' (Whisper fits ' + g.whisper_pt + ')' : 'Add names and technical terms'
+      $('#glossarySummary').textContent = (g.enabled ? 'On' : 'Off') + ' · ' + counts + (paused ? '' : ' · Pause capture to edit.')
+      if (dialog.open && !cancel.disabled && (!paused || version < state.version)) stale()
+    }
+
+    function draft() {
+      const glossary = { enabled: enabled.checked }
+      let problem = ''
+      for (const [key, field, count] of lists) {
+        const { terms, whisper, error } = glossaryTerms(field.value)
+        field.setAttribute('aria-invalid', String(!!error))
+        count.textContent = error ? '' : terms.length + ' of 100 · Whisper fits ' + whisper
+        if (error) problem ||= field.labels[0].textContent + ' · ' + error
+        glossary[key] = terms
+      }
+      if (!problem && glossary.enabled && !glossary.en.length && !glossary.pt.length) {
+        problem = 'Add a term or turn the glossary off before saving.'
+      }
+      message(problem)
+      submit.disabled = !!problem
+      return glossary
+    }
+
+    function wipe() {
+      request?.abort()
+      version = undefined
+      form.reset()
+      fields.hidden = submit.disabled = true
+      fields.inert = enabled.disabled = cancel.disabled = false
+      for (const [, field, count] of lists) {
+        field.readOnly = false
+        field.removeAttribute('aria-invalid')
+        count.textContent = ''
+      }
+      message('')
+    }
+
+    signal.addEventListener('abort', wipe, { once: true })
+    // The queued close event can arrive after the next editor has opened.
+    dialog.onbeforetoggle = event => { if (event.newState === 'closed') wipe() }
+    dialog.oncancel = event => { if (cancel.disabled) event.preventDefault() }
+    edit.onclick = async () => {
+      if (dialog.open || state.status !== 'paused') return
+      request = new AbortController()
+      const { signal } = request
+      message('Loading glossary…', false)
+      dialog.showModal()
+      try {
+        const data = await api('/glossary', undefined, { signal })
+        if (signal.aborted || !active() || !dialog.open) return
+        version = data.version
+        if (state.status !== 'paused' || version < state.version || enabled.disabled) return stale()
+        enabled.checked = data.glossary.enabled
+        for (const [key, field] of lists) field.value = data.glossary[key].join('\n')
+        fields.hidden = false
+        draft()
+        enabled.focus()
+      } catch (e) {
+        if (!signal.aborted && active() && dialog.open) {
+          if (e.status === 409) stale()
+          else message('Could not load the glossary. Close and try again.')
+        }
+      }
+    }
+    form.oninput = draft
+    form.onsubmit = event => {
+      event.preventDefault()
+      if (submit.disabled || fields.hidden || enabled.disabled) return
+      if (state.status !== 'paused' || version < state.version) return stale()
+      const glossary = draft()
+      if (submit.disabled) return
+      fields.inert = submit.disabled = cancel.disabled = true
+      message('Saving glossary…', false)
+      run(async () => {
+        try {
+          const next = await api('/glossary', { version, glossary }, { method: 'PUT', signal: request.signal })
+          if (!active()) return
+          dialog.close()
+          render(next)
+          if (active()) notice('Glossary saved.')
+        } catch (e) {
+          if (!active() || !dialog.open) return
+          fields.inert = submit.disabled = cancel.disabled = false
+          if (e.status === 409) {
+            stale()
+            refresh()
+          } else message(e.status === 400 ? 'Check the phrases and their lengths, then try again.' : 'Could not save the glossary. Try again.')
+        }
+      })
+    }
+    return update
   }
 
   async function editCopyFormat() {
@@ -709,6 +858,7 @@ async function connect(code) {
     }
     dashboard = transcripts({ api, run, copy, show, signal, openPassage })
     charts = metrics(api, signal)
+    updateGlossary = glossaryEditor()
     for (const button of document.querySelectorAll('nav button')) button.onclick = () => show(button.dataset.page)
     for (const button of document.querySelectorAll('.copyFormat')) button.onclick = () => run(editCopyFormat)
     const compact = matchMedia('(width < 62rem)')
