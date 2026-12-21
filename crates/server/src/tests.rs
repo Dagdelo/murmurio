@@ -25,6 +25,76 @@ fn owner(core: &mut Core) -> Result<()> {
 }
 
 #[test]
+fn a_saved_glossary_waits_for_the_guard_before_resume() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (tx, rx) = mpsc::sync_channel(12);
+    let mut core = Core::new(dir.path(), dir.path(), tx.clone())?;
+    owner(&mut core)?;
+    while tx.try_send(Command::Discover).is_ok() {}
+    let version = core.policy.version;
+    core.set_glossary(murmurio_protocol::Glossary {
+        enabled: true,
+        pt: vec!["Fortaleza".into()],
+        en: vec![],
+    })?;
+    assert!(core.resume().is_err());
+    assert_eq!(core.policy.version, version + 1);
+    assert_eq!(
+        policy::Policy::open(dir.path(), core.policy.store_generation.clone())?
+            .glossary
+            .pt,
+        ["Fortaleza"]
+    );
+    rx.try_iter().for_each(drop);
+    core.tick()?;
+    assert!(matches!(rx.try_recv(),Ok(Command::Reconciled(v)) if v==version+1));
+    assert!(core.paused());
+    core.resume()
+}
+
+#[test]
+fn active_terms_follow_selected_languages_and_stay_out_of_status() -> Result<()> {
+    use murmurio_protocol::{Glossary, Instruction};
+    let data = tempfile::tempdir()?;
+    let (tx, rx) = mpsc::sync_channel(64);
+    let mut core = Core::new(data.path(), data.path(), tx)?;
+    owner(&mut core)?;
+    let g = Glossary {
+        enabled: true,
+        en: vec!["ExampleEnglish".into()],
+        pt: vec!["Exemplo".into()],
+    };
+    core.set_glossary(g.clone())?;
+    let state = core.state()?;
+    assert_eq!(state["glossary"]["pt"], 1);
+    assert!(!state.to_string().contains("Exemplo"));
+    assert!(!state.to_string().contains("ExampleEnglish"));
+    let reopened = policy::Policy::open(data.path(), core.policy.store_generation.clone())?;
+    assert_eq!(reopened.glossary, g);
+    core.resume()?;
+    assert!(core.set_glossary(Glossary::default()).is_err());
+    core.event(Event::EngineReady(1))?;
+    let message = rx
+        .try_iter()
+        .find_map(|cmd| match cmd {
+            Command::Control(1, bytes) => Some(bytes),
+            _ => None,
+        })
+        .unwrap();
+    let Instruction::Configure { glossary, .. } = serde_json::from_slice(&message)? else {
+        panic!()
+    };
+    assert!(glossary.enabled && glossary.en.is_empty());
+    assert_eq!(glossary.pt, ["Exemplo"]);
+    core.pause()?;
+    core.event(Event::EngineStopped(1))?;
+    core.set_glossary(Glossary::default())?;
+    let reopened = policy::Policy::open(data.path(), core.policy.store_generation.clone())?;
+    assert!(reopened.glossary.is_empty());
+    Ok(())
+}
+
+#[test]
 fn nemotron_is_opt_in_and_requires_a_verified_cuda_kit() -> Result<()> {
     use murmurio_protocol::{Backend, Device, Model};
     let data = tempfile::tempdir()?;
@@ -356,7 +426,6 @@ async fn only_the_paired_origin_can_control_the_service() -> Result<()> {
     let (commands, _guard) = mpsc::sync_channel(32);
     let mut core = Core::new(dir.path(), dir.path(), commands)?;
     owner(&mut core)?;
-    core.resume()?;
     let version = core.policy.version;
     let generation = core.policy.store_generation.clone();
     let code = core.access.issue()?;
@@ -407,6 +476,54 @@ async fn only_the_paired_origin_can_control_the_service() -> Result<()> {
         )
         .await?
         .status(),
+        409
+    );
+    let terms = "/api/v1/glossary";
+    let enabled =
+        json!({"version":version,"glossary":{"enabled":true,"en":["Rust", "rust"],"pt":[]}});
+    for method in ["GET", "PUT"] {
+        assert_eq!(
+            call(method, terms, origin, "", enabled.clone())
+                .await?
+                .status(),
+            401
+        );
+    }
+    let invalid = json!({"version":version,"glossary":{"enabled":true,"en":["a\nb"],"pt":[]}});
+    assert_eq!(
+        call("PUT", terms, origin, token, invalid).await?.status(),
+        400
+    );
+    let response = call("PUT", terms, origin, token, enabled.clone()).await?;
+    assert_eq!(response.status(), 200);
+    let result: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+    assert_eq!(result["glossary"]["en"], 1);
+    assert!(!result.to_string().contains("Rust"));
+    assert_eq!(
+        call("PUT", terms, origin, token, enabled.clone())
+            .await?
+            .status(),
+        409
+    );
+    let response = call("GET", terms, origin, token, Value::Null).await?;
+    let result: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
+    assert_eq!(result["glossary"]["en"], json!(["Rust"]));
+    let resume = json!({"action":"resume","version":version+1});
+    assert_eq!(
+        call("POST", "/api/v1/control", origin, token, resume)
+            .await?
+            .status(),
+        200
+    );
+    let version = version + 2;
+    assert_eq!(
+        call("GET", terms, origin, token, Value::Null)
+            .await?
+            .status(),
+        409
+    );
+    assert_eq!(
+        call("PUT", terms, origin, token, enabled).await?.status(),
         409
     );
     let path = "/api/v1/copy-format";
