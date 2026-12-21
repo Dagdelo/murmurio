@@ -14,6 +14,16 @@ MurmurIO transcribes a microphone and selected Windows application trees locally
 
 The test stores history and preferences under `%LOCALAPPDATA%\MurmurIO Test\history`. It runs in the signed-in session, uses a temporary local HTTPS certificate and leaves the Windows certificate stores and service registry alone.
 
+## Choose an engine and add names
+
+Start with **Whisper Large v3 Turbo** on CUDA. It produced earlier first text and fewer word errors in the [50-clip comparison](reference/replay/README.md#workstation-results). To try the optional engine, pause capture and choose **Settings → Transcription → Model → Nemotron 3.5 Streaming 0.6B (Q8)**. Save the change and start capture again. Use the same steps to switch back. The foreground test offers Nemotron when its [local kit](reference/nemotron/README.md#local-streaming-kit) passes verification. The installed service build keeps Whisper.
+
+While paused, open **Settings → Glossary**. Add one name or technical phrase per line under English or Portuguese, enable **Use glossary** and choose **Save glossary**. A source uses its selected language. The glossary gives the model hints and can introduce false matches. It leaves earlier transcripts unchanged.
+
+- Put the most important terms first. Whisper takes complete phrases up to a 200-byte prompt budget. The editor shows how many fit. Nemotron accepts the whole saved list for the selected language.
+- Each list accepts 100 distinct phrases and up to 8,192 UTF-8 bytes in total. Each phrase can contain up to 80 characters and 200 UTF-8 bytes. Blank lines and duplicates are ignored.
+- The glossary starts off. Saving writes the lists to the local policy file under the account's access controls. Turning the glossary off preserves them. Clear the lists, turn the switch off and save to remove them. Status and metrics omit the phrases.
+
 ## Copy transcripts
 
 Click a finished row in **Live** or **History** to copy it. **Ctrl + click** toggles a row. **Shift + click** selects a range from the last anchor. **Ctrl + Shift + click** adds a range. Use **Ctrl + C** to copy the selected rows or drag to select words. Checkboxes select without copying. The **Open** button in History still opens the passage. Copying individual rows leaves **Copy new** unchanged.
@@ -69,7 +79,7 @@ $kit = 'D:\murmurio-build\kits\local-check'
 & "$kit\murmurio-engine.exe" replay $kit 'D:\murmurio-build\native\build\_deps\whisper-src\samples\jfk.wav' --dual
 ```
 
-The [bilingual replay](reference/replay/README.md) and [Nemotron lab](reference/nemotron/README.md) run offline against approved files. The service uses Whisper. NeMo streaming and speaker separation remain experimental.
+The [bilingual replay](reference/replay/README.md) and [Nemotron lab](reference/nemotron/README.md) run offline against approved files. Speaker separation remains a separate lab experiment.
 
 ## Installed behavior
 
