@@ -31,6 +31,7 @@ rows.at(-7).tab = { kind: 'unknown' }
 rows.at(-9).tab = { kind: 'disabled' }
 const state = {
   version: 1, status: 'listening', epoch: 'fixture', settings, available: settings.sources,
+  glossary: { enabled: false, en: 0, pt: 0, whisper_en: 0, whisper_pt: 0 },
   active: ['mic'], retained_audio_days: 7,
   store: { audio_days: 1, generation: 'example', privacy: 1, new_count: 2, high_water: rows.length, used_bytes: 4e6,
     free_bytes: 18e9, pending_deletes: 0 },
@@ -52,6 +53,9 @@ let ackFailed = false
 let singlePart = false
 let picked
 let format = { timestamp: 'YYYY-MM-DD HH:mm:ss Z', aliases: {} }
+let glossary = { enabled: false, en: [], pt: [] }
+let holdGlossary
+let rejectGlossary = false
 let holdFormat
 let holdPart
 let playing = false
@@ -94,7 +98,7 @@ const server = http.createServer(async (req, res) => {
   let text = ''
   for await (const chunk of req) text += chunk
   const body = text && JSON.parse(text)
-  requests.push({ route, body })
+  requests.push({ route, body: route === '/glossary' ? undefined : body })
   if (route === '/session' && req.method === 'POST') return reply({ token: 'fixture' })
   if (!signedIn || req.headers.authorization !== 'Bearer fixture') return reply({}, 401)
   if (route === '/session' && req.method === 'DELETE') {
@@ -152,6 +156,22 @@ const server = http.createServer(async (req, res) => {
       p50: 430, p95: 470 + i * 9, max: 620, latest: 380, estimated: false,
     }))
     return reply({ bins, privacy })
+  }
+  if (route === '/glossary') {
+    if (req.method === 'GET' && holdGlossary) await holdGlossary
+    if (state.status !== 'paused') return reply({}, 409)
+    if (req.method === 'GET') return reply({ version: state.version, glossary })
+    assert.equal(req.method, 'PUT')
+    if (body.version !== state.version) return reply({}, 409)
+    if (rejectGlossary) return reply({}, 400)
+    glossary = body.glossary
+    const { enabled, en, pt } = glossary
+    const fits = terms => terms.filter((_, i) => Buffer.byteLength(terms.slice(0, i + 1).join(', ')) <= 200).length
+    state.glossary = { enabled, en: en.length, pt: pt.length, whisper_en: fits(en), whisper_pt: fits(pt) }
+    state.version++
+    publish()
+    if (holdGlossary) await holdGlossary
+    return reply(state)
   }
   if (route === '/copy-format') {
     if (req.method === 'PUT') {
@@ -412,6 +432,8 @@ async function test() {
     await nav('settings')
     await wait('#pauseHint')
     assert.ok(await page.isDisabled('#model'))
+    assert.ok(await page.isDisabled('#editGlossary'))
+    await wait('#glossarySummary:has-text("Pause capture to edit")')
     assert.ok(await page.locator('#nemotron:disabled').count())
     assert.equal(await page.locator('#preferences .primary').isDisabled(), true)
     assert.equal(await page.isChecked('#chrome_titles'), false)
@@ -651,6 +673,111 @@ async function test() {
     assert.equal(state.settings.device, 'cuda')
     assert.deepEqual(state.settings.sources.map(s => s.language), ['en', 'pt'])
     assert.equal(state.status, 'paused')
+
+    await nav('settings')
+    await model.press('Home')
+    assert.ok(!requests.some(r => r.route === '/glossary'))
+    const edit = page.locator('#editGlossary')
+    const openGlossary = async () => {
+      await edit.press('Enter')
+      await wait('#glossaryEnabled:focus')
+    }
+    let releaseGlossary
+    holdGlossary = new Promise(resolve => { releaseGlossary = resolve })
+    const loading = page.waitForRequest(r => r.url().endsWith('/glossary'))
+    await edit.press('Enter')
+    await loading
+    await wait('#glossaryStatus:has-text("Loading")')
+    assert.ok(await page.isDisabled('#saveGlossary'))
+    await page.keyboard.press('Escape')
+    await wait('#editGlossary:focus')
+    releaseGlossary()
+    holdGlossary = null
+    await openGlossary()
+    assert.ok(!await page.isChecked('#glossaryEnabled'))
+    await snap('glossary-empty')
+    await page.keyboard.press('Space')
+    await wait('#glossaryStatus:has-text("Add a term")')
+    assert.ok(await page.isDisabled('#saveGlossary'))
+    await page.keyboard.press('Tab')
+    await wait('#glossaryEn:focus-visible')
+    for (const invalid of ['...', 'one\ttwo', 'a\u202eb', 'a\u2028b', 'a'.repeat(81), '語'.repeat(67),
+      Array.from({ length: 101 }, (_, i) => i).join('\n'),
+      Array.from({ length: 70 }, (_, i) => i + 'é'.repeat(70)).join('\n')]) {
+      await page.fill('#glossaryEn', invalid)
+      assert.ok(await page.isDisabled('#saveGlossary'))
+      assert.equal(await page.getAttribute('#glossaryEn', 'aria-invalid'), 'true')
+    }
+    await page.fill('#glossaryEn', '𐐀'.repeat(40) + 'a'.repeat(40))
+    assert.ok(await page.isEnabled('#saveGlossary'))
+    await page.fill('#glossaryEn', 'FluxNote SDK\nC++\nWindows Audio Session API')
+    await page.fill('#glossaryPt', '  Sa\u0303o Paulo \n\nSÃO PAULO\nCentro de Cópias')
+    await wait('#countPt:has-text("2 of 100")')
+    await snap('glossary')
+    const terms = ['á'.repeat(60), 'b'.repeat(78), 'FluxNote SDK']
+    await page.fill('#glossaryEn', terms.join('\n') + '\nfluxnote sdk')
+    await wait('#countEn:has-text("3 of 100 · Whisper fits 2")')
+    rejectGlossary = true
+    await click('#saveGlossary')
+    await wait('#glossaryStatus:has-text("Check the phrases")')
+    rejectGlossary = false
+    holdGlossary = new Promise(resolve => { releaseGlossary = resolve })
+    await click('#saveGlossary')
+    await wait('#glossarySummary:has-text("On · English 3 (Whisper fits 2)")')
+    await wait('#glossaryStatus:has-text("Saving")')
+    await page.keyboard.press('Escape')
+    assert.ok(await page.isVisible('#glossary'))
+    releaseGlossary()
+    holdGlossary = null
+    await wait('#editGlossary:focus')
+    assert.deepEqual(glossary, { enabled: true, en: terms, pt: ['São Paulo', 'Centro de Cópias'] })
+    assert.equal(await page.inputValue('#glossaryEn'), '')
+    assert.equal(await page.inputValue('#glossaryPt'), '')
+    assert.equal(await model.inputValue(), 'turbo')
+    assert.equal(state.settings.model, 'nemotron')
+    assert.equal(state.status, 'paused')
+
+    await openGlossary()
+    assert.equal(await page.inputValue('#glossaryEn'), terms.join('\n'))
+    await page.uncheck('#glossaryEnabled')
+    await click('#saveGlossary')
+    await wait('#glossarySummary:has-text("Off · English 3")')
+    assert.deepEqual(glossary.en, terms)
+    await openGlossary()
+    await page.fill('#glossaryPt', 'Draft term')
+    state.version++
+    await click('#saveGlossary')
+    await wait('#glossaryStatus:has-text("Close and reopen")')
+    assert.ok(await page.isDisabled('#saveGlossary'))
+    assert.equal(await page.inputValue('#glossaryPt'), 'Draft term')
+    await click('#cancelGlossary')
+    await openGlossary()
+    assert.equal(await page.inputValue('#glossaryPt'), 'São Paulo\nCentro de Cópias')
+    await page.fill('#glossaryEn', '')
+    await page.fill('#glossaryPt', '')
+    await click('#saveGlossary')
+    await wait('#glossarySummary:has-text("Off · Add names")')
+    assert.deepEqual(glossary, { enabled: false, en: [], pt: [] })
+    await openGlossary()
+    await page.fill('#glossaryEn', 'Private draft')
+    assert.equal(await page.evaluate(() => {
+      const field = document.querySelector('#glossaryEn')
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+      return field.value
+    }), '')
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))
+    await wait('#editGlossary:enabled')
+    assert.ok(!await page.isVisible('#glossary'))
+    await openGlossary()
+    state.status = 'listening'
+    state.version++
+    publish()
+    await wait('#glossaryStatus:has-text("Capture or settings changed")')
+    assert.ok(await page.isDisabled('#saveGlossary'))
+    assert.ok(!await page.isEditable('#glossaryPt'))
+    await page.keyboard.press('Escape')
+    await click('#control')
+    await wait('#editGlossary:enabled')
     failMetrics = false
     await nav('metrics')
     await wait('#graphs h2:has-text("NEMOTRON CUDA")')
@@ -695,6 +822,16 @@ async function test() {
     await wait('#control:has-text("Start capture")')
     assert.equal(state.settings.model, 'turbo')
     assert.equal(state.status, 'paused')
+    await nav('settings')
+    await openGlossary()
+    assert.ok(await page.locator('#glossary').evaluate(el => el.scrollWidth <= el.clientWidth))
+    await snap('glossary-compact')
+    await page.fill('#glossaryPt', 'Private draft')
+    signedIn = false
+    await click('#saveGlossary')
+    await wait('#issue:has-text("Access ended")')
+    assert.equal(await page.locator('#glossary').count(), 0)
+    assert.doesNotMatch(JSON.stringify(requests), /Private draft|FluxNote|Centro de Cópias/)
     assert.deepEqual(errors, [])
     console.log('Dashboard fixture passed in ' + browser.version())
   } finally {
