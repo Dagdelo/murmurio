@@ -40,7 +40,7 @@ int wmain(int argc, wchar_t** argv) {
 int main(int argc, char** argv) {
 #endif
 	if (argc != 3) {
-		std::fputs("usage: murmurio-stt <model> <vad-model>\n", stderr);
+		std::fputs("usage: murmurio-stt <model|--vad-only> <vad-model>\n", stderr);
 		return 2;
 	}
 	stt::platform::set_binary_stdio();

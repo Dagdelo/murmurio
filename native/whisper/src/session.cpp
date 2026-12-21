@@ -93,23 +93,29 @@ void Session::on_load(Reader& r) {
 	if (!parse_load(r, load)) return error("bad_request");
 	if (loaded_) return error("already_loaded");
 	if (!has_avx2_) return error("no_avx2");
-	switch (decoder_.load(model_path_, load.language, load.threads, load.device, load.beam_size)) {
-		case LoadStatus::Ok:
-			break;
-		case LoadStatus::GpuUnavailable:
-			return error("gpu_unavailable");
-		case LoadStatus::ModelFailed:
-			return error("model_load_failed");
+	// Nemotron has its own ggml runtime. This process supplies only the shared Silero gate.
+	const bool vad_only = model_path_ == "--vad-only";
+	if (vad_only) {
+		if (load.device != Device::Cpu) return error("bad_request");
+	} else {
+		switch (decoder_.load(model_path_, load.language, load.threads, load.device, load.beam_size)) {
+			case LoadStatus::Ok:
+				break;
+			case LoadStatus::GpuUnavailable:
+				return error("gpu_unavailable");
+			case LoadStatus::ModelFailed:
+				return error("model_load_failed");
+		}
 	}
 	for (Slot& slot : slots_) {
 		if (!slot.vad.load(vad_path_, 1)) return error("vad_load_failed");
 	}
-	const auto model = platform::sha256(model_path_);
+	const auto model = vad_only ? std::string{} : platform::sha256(model_path_);
 	const auto vad = platform::sha256(vad_path_);
 	const auto exe = platform::sha256(platform::executable());
-	if (model.empty() || vad.empty() || exe.empty()) return error("digest_failed");
+	if ((!vad_only && model.empty()) || vad.empty() || exe.empty()) return error("digest_failed");
 	loaded_ = true;
-	worker_ = std::thread([this] { run_worker(); });
+	if (!vad_only) worker_ = std::thread([this] { run_worker(); });
 	Writer w;
 	w.u8(kProtocolVersion);
 	w.u64(load.worker);
@@ -119,7 +125,7 @@ void Session::on_load(Reader& r) {
 	w.u32((has_avx2_ ? 1u : 0) | (decoder_.on_gpu() ? kDecoderGpu | backend_bit : 0));
 	w.str8("2.0.0");
 	w.str8(whisper_commit_);
-	w.str8(decoder_.adapter());
+	w.str8(vad_only ? "Silero" : decoder_.adapter());
 	w.str8(model);
 	w.str8(vad);
 	w.str8(exe);
@@ -197,6 +203,7 @@ Writer Session::identity(const Job& job) {
 
 void Session::on_decode(Reader& r) {
 	if (!loaded_) return error("not_loaded");
+	if (model_path_ == "--vad-only") return error("vad_only");
 	Job job{};
 	uint8_t final_flag;
 	if (!r.u8(job.source) || job.source >= kSources || !r.u64(job.generation) || !r.u64(job.req_id) ||
