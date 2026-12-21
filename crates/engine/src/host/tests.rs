@@ -151,6 +151,106 @@ fn answer(request: Request) -> Message {
 }
 
 #[test]
+fn streaming_uses_one_origin_and_a_single_final_even_when_the_last_push_has_no_suffix() -> Result<()>
+{
+    let mut host = Host::for_model(Model::Nemotron);
+    let stream = opened(&mut host, 0)?;
+    let start = 400 * MS;
+    let end = start + 7800 * MS;
+    let base = start - 200 * MS;
+    let mut through = start;
+    for (voiced, processed, text) in [
+        (start + 100 * MS, start + 100 * MS, ""),
+        (start + 400 * MS, start + 400 * MS, "Hoje"),
+        (end, end + 250 * MS, "Hoje é segunda"),
+    ] {
+        let track = host.tracks[0].as_mut().unwrap();
+        track
+            .buffer
+            .append(&vec![9; (processed - track.buffer.end) as usize]);
+        track.sent = processed;
+        track.processed = processed;
+        for boundary in track.gate.advance(&[(through, voiced)], processed, false) {
+            track.boundary(boundary, &mut host.output)?;
+        }
+        through = voiced;
+        track.prepare_preview(0., 1)?;
+        host.tick(&mut |_| Ok(()))?;
+        if text.is_empty() {
+            assert!(host.running.is_none());
+            continue;
+        }
+        let p = host.running.as_ref().unwrap();
+        assert_eq!(p.request.base, base);
+        assert!(p.job.prompt.is_empty());
+        assert_eq!(p.job.pcm.len() as u64, processed.min(end + 200 * MS) - base);
+        assert_eq!(
+            p.samples,
+            if voiced == end {
+                7600 * MS as usize
+            } else {
+                600 * MS as usize
+            }
+        );
+        let request = p.request;
+        host.handle(
+            Message::Result {
+                request,
+                text: text.into(),
+                words: vec![],
+                no_speech: 0.0,
+            },
+            (processed / MS) as i64,
+        )?;
+        assert!(
+            matches!(&host.output.back().unwrap().report, Report::Preview { text: value, .. } if value == text)
+        );
+    }
+    let track = host.tracks[0].as_mut().unwrap();
+    let terminal = track
+        .boundary(Boundary::End(Span { start, end }), &mut host.output)?
+        .unwrap();
+    host.finals.push_back(terminal);
+    host.tick(&mut |_| Ok(()))?;
+    let p = host.running.as_ref().unwrap();
+    assert_eq!(p.request.stream, stream);
+    assert_eq!(p.request.base, base);
+    assert!(p.request.final_turn);
+    assert_eq!(p.samples, 0);
+    let request = p.request;
+    host.handle(
+        Message::Result {
+            request,
+            text: "Hoje é segunda.".into(),
+            words: vec![],
+            no_speech: 0.0,
+        },
+        8600,
+    )?;
+    assert!(
+        matches!(&host.output.back().unwrap().report, Report::Final{ words, text, first_text_ms:Some(400), first_final_ms:Some(400), .. } if words.is_empty() && text == "Hoje é segunda.")
+    );
+    assert!(host.running.is_none() && host.finals.is_empty());
+    Ok(())
+}
+
+#[test]
+fn restarting_a_streaming_worker_replays_the_whole_unfinished_prefix() -> Result<()> {
+    let mut host = Host::for_model(Model::Nemotron);
+    let stream = opened(&mut host, 0)?;
+    host.tracks[0].as_mut().unwrap().preview = Some(job(0, 1, false));
+    host.tick(&mut |_| Ok(()))?;
+    let old = host.running.as_ref().unwrap().request;
+    host.restart();
+    host.handle(Message::Opened(stream), 0)?;
+    host.finals.push_back(job(0, 1, true));
+    host.tick(&mut |_| Ok(()))?;
+    assert_eq!(host.running.as_ref().unwrap().samples, 3200);
+    assert!(host.handle(answer(old), 1000).is_err());
+    Ok(())
+}
+
+#[test]
 fn adjacent_forced_turns_do_not_decode_each_others_samples() -> Result<()> {
     let mut host = Host::default();
     opened(&mut host, 0)?;
