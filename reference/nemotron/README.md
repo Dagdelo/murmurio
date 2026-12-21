@@ -1,4 +1,29 @@
-# Nemotron offline smoke test
+# Nemotron on Windows
+
+## Local streaming kit
+
+The optional foreground engine uses the pinned NeMo-Speech.cpp 0.3.1 CUDA runtime and the Q8 streaming model below. Run the [normal Windows builds and desktop setup](../../README.md#reproduce-the-windows-build) first. Build the CPU sidecar from this revision, even when a previous CPU build exists. The new `--vad-only` mode loads Silero without a Whisper decoder.
+
+```sh
+scripts/whisper.sh cpu
+scripts/win-cargo.sh build --release --locked -p murmurio-engine --no-default-features --features service
+```
+
+Close the foreground app and run this from PowerShell. Omit `-Fetch` when the CUDA SDK archive, ASR model and JFK WAV are already cached. Staging requires a fresh `nemotron` subdirectory and refuses to replace an existing kit.
+
+```powershell
+Set-Location D:\murmurio-build\repo
+$app = Join-Path $env:LOCALAPPDATA 'MurmurIO Test'
+.\scripts\nemotron-smoke.ps1 -Cuda -Fetch -StageFor $app
+```
+
+The launcher checks the input hashes, compiles the [RNNT worker](../../native/nemotron/worker.cpp) and runs a two-stream replay of the public clip before moving the files into place. The app checks the two native inventories and weights at startup and load. Test kits are unsigned and intended for local use. Keep the SDK notices in the kit. Use the current app's model selector to return to Whisper. Older executables may reject new settings or metric names.
+
+Both recognizers use the same 16 kHz capture clock, 300 ms silence rule and Silero speech boundaries. The separate CPU process keeps the two ggml runtimes isolated. Each Nemotron source has its own stream per turn, with an English or Brazilian Portuguese language code. The host sends cumulative windows. The worker checks the prefix and submits only new samples to RNNT. A final drains the stream once. A worker restart rebuilds an open turn from buffered audio. The current RNNT SDK reports placeholder word confidences, so the dashboard omits those word details.
+
+The optional glossary goes to the worker in a versioned LOAD extension on stdin. Each language supplies at most 100 phrases. Nemotron uses a boost of 2.5, within the [documented RNNT range](https://github.com/NVIDIA/NeMo-Speech.cpp/blob/v0.3.1/docs/asr/configuration.md#word-boosting). The runtime checks the SDK version, its CUDA startup diagnostic and GPU activity from the worker process before reporting readiness. Failure leaves capture paused in the local test. Select Whisper or reopen the app to retry.
+
+## Offline smoke test
 
 This optional [milestone F experiment](../../docs/plan/qualification.md) reads only the pinned 11-second public JFK clip. The [launcher](../../scripts/nemotron-smoke.ps1) builds a disposable [C++ worker](smoke.cpp) for Windows x64. It never starts a server, captures audio, writes transcripts or changes MurmurIO settings.
 
